@@ -6,6 +6,7 @@ import '../domain/repository.dart';
 import '../domain/week.dart';
 import '../domain/planning.dart';
 import '../domain/todo.dart';
+import '../domain/today.dart';
 import 'database.dart';
 import 'category_lifecycle.dart';
 
@@ -533,17 +534,19 @@ class LocalStudyRepository implements StudyRepository {
     }
   }
 
-  TodoTask _requireTodoTask(String id) {
+  @override
+  TodoTask? todoTask(String id) {
     final rows = db.select(
       '''SELECT t.* FROM todo_tasks t JOIN todo_topics p ON p.id=t.topic_id
       WHERE t.id=? AND t.deleted_at IS NULL AND p.deleted_at IS NULL''',
       [id],
     );
-    if (rows.isEmpty) {
-      throw const FormatException('This task is no longer available.');
-    }
-    return TodoTask.fromMap(rows.single);
+    return rows.isEmpty ? null : TodoTask.fromMap(rows.single);
   }
+
+  TodoTask _requireTodoTask(String id) =>
+      todoTask(id) ??
+      (throw const FormatException('This task is no longer available.'));
 
   int _nextTodoPosition(String topicId) =>
       db.select(
@@ -669,15 +672,18 @@ class LocalStudyRepository implements StudyRepository {
   }
 
   @override
-  void completeTodoTask(String id) {
-    final task = _requireTodoTask(id);
-    if (task.completed) return;
-    final stamp = now;
-    db.execute('UPDATE todo_tasks SET completed_at=?,updated_at=? WHERE id=?', [
-      stamp,
-      stamp,
-      id,
-    ]);
+  String? completeTodoTask(String id) {
+    String? completedAt;
+    database.transaction(() {
+      if (_requireTodoTask(id).completed) return;
+      final stamp = now;
+      db.execute(
+        'UPDATE todo_tasks SET completed_at=?,updated_at=? WHERE id=?',
+        [stamp, stamp, id],
+      );
+      completedAt = stamp;
+    });
+    return completedAt;
   }
 
   @override
@@ -705,6 +711,168 @@ class LocalStudyRepository implements StudyRepository {
   });
 
   @override
+  List<TodayTask> todayTasks(String date) {
+    LocalDate.parse(date);
+    return db
+        .select(
+          '''
+SELECT i.*, t.text source_text, t.topic_id source_topic, t.position source_position,
+       t.created_at source_created, t.updated_at source_updated, t.completed_at source_completed
+FROM today_items i LEFT JOIN todo_tasks t ON i.todo_task_id=t.id
+LEFT JOIN todo_topics p ON p.id=t.topic_id
+WHERE i.plan_date=? AND i.removed_at IS NULL
+  AND (i.todo_task_id IS NULL OR (p.id IS NOT NULL AND t.deleted_at IS NULL AND p.deleted_at IS NULL))
+ORDER BY i.position,i.id
+''',
+          [date],
+        )
+        .map((row) {
+          final item = TodayItem.fromMap(row);
+          return TodayTask(
+            item,
+            item.todoTaskId == null
+                ? null
+                : TodoTask(
+                    id: item.todoTaskId!,
+                    topicId: row['source_topic'] as String,
+                    text: row['source_text'] as String,
+                    position: row['source_position'] as int,
+                    createdAt: row['source_created'] as String,
+                    updatedAt: row['source_updated'] as String,
+                    completedAt: row['source_completed'] as String?,
+                  ),
+          );
+        })
+        .toList();
+  }
+
+  int _nextTodayPosition(String date) =>
+      db.select(
+            'SELECT COALESCE(MAX(position),-1)+1 n FROM today_items WHERE plan_date=?',
+            [date],
+          ).single['n']
+          as int;
+
+  @override
+  int addTodayFromTodo(String date, Iterable<String> ids) {
+    LocalDate.parse(date);
+    var added = 0;
+    database.transaction(() {
+      var position = _nextTodayPosition(date);
+      for (final id in ids.toSet()) {
+        final task = todoTask(id);
+        if (task == null || task.completed) continue;
+        final stamp = now;
+        db.execute(
+          '''
+INSERT INTO today_items (id,plan_date,todo_task_id,position,created_at,updated_at)
+VALUES (?,?,?,?,?,?)
+ON CONFLICT(plan_date,todo_task_id) DO UPDATE SET
+ removed_at=NULL,start_minute=NULL,end_minute=NULL,colour='black',
+ position=excluded.position,updated_at=excluded.updated_at
+WHERE today_items.removed_at IS NOT NULL
+''',
+          [_uuid.v4(), date, id, position, stamp, stamp],
+        );
+        if (db.updatedRows != 0) {
+          added++;
+          position++;
+        }
+      }
+    });
+    return added;
+  }
+
+  @override
+  String addTodayTask(String date, String text) {
+    final id = _uuid.v4();
+    database.transaction(() {
+      final stamp = now;
+      final item = TodayItem(
+        id: id,
+        planDate: date,
+        position: _nextTodayPosition(date),
+        createdAt: stamp,
+        updatedAt: stamp,
+        text: todoText(text),
+      )..validate();
+      _insert('today_items', item.toMap());
+    });
+    return id;
+  }
+
+  void _changeToday(String id, String date, void Function(TodayItem) change) {
+    LocalDate.parse(date);
+    database.transaction(() {
+      final rows = db.select(
+        'SELECT * FROM today_items WHERE id=? AND plan_date=? AND removed_at IS NULL',
+        [id, date],
+      );
+      if (rows.isEmpty) {
+        throw const FormatException('This Today item is no longer available.');
+      }
+      final item = TodayItem.fromMap(rows.single);
+      if (item.todoTaskId case final source?) _requireTodoTask(source);
+      change(item);
+    });
+  }
+
+  @override
+  void saveTodayTime(
+    String id,
+    String date,
+    int? start,
+    int? end,
+    ScheduleColour colour, {
+    String? text,
+  }) {
+    validateTodayInterval(start, end);
+    _changeToday(id, date, (item) {
+      if (text != null && item.todoTaskId != null) {
+        throw const FormatException('Rename this task in To-Do List.');
+      }
+      db.execute(
+        '''
+UPDATE today_items SET start_minute=?,end_minute=?,colour=?,text=?,updated_at=?
+WHERE id=?
+''',
+        [
+          start,
+          end,
+          colour.name,
+          text == null ? item.text : todoText(text),
+          now,
+          id,
+        ],
+      );
+    });
+  }
+
+  @override
+  void setTodayCompleted(String id, String date, bool completed) =>
+      _changeToday(id, date, (item) {
+        if (item.todoTaskId != null) {
+          throw const FormatException('Complete the original To-Do task.');
+        }
+        if ((item.completedAt != null) == completed) return;
+        final stamp = now;
+        db.execute(
+          'UPDATE today_items SET completed_at=?,updated_at=? WHERE id=?',
+          [completed ? stamp : null, stamp, id],
+        );
+      });
+
+  @override
+  void removeTodayTask(String id, String date) => _changeToday(id, date, (_) {
+    final stamp = now;
+    db.execute('UPDATE today_items SET removed_at=?,updated_at=? WHERE id=?', [
+      stamp,
+      stamp,
+      id,
+    ]);
+  });
+
+  @override
   void setPreference(String key, String value) => db.execute(
     'INSERT INTO preferences(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
     [key, value],
@@ -720,12 +888,13 @@ class LocalStudyRepository implements StudyRepository {
     'academic_events',
     'todo_topics',
     'todo_tasks',
+    'today_items',
     'preferences',
   ];
   @override
   String exportJson() => const JsonEncoder.withIndent('  ').convert({
     'format': 'trackstudy',
-    'version': 8,
+    'version': 9,
     'exported_at': now,
     'tables': {
       for (final table in tables)
@@ -747,13 +916,15 @@ class LocalStudyRepository implements StudyRepository {
     try {
       final decoded = jsonDecode(data) as Map<String, dynamic>;
       if (decoded['format'] != 'trackstudy' ||
-          ![2, 3, 4, 5, 6, 7, 8].contains(decoded['version'])) {
+          ![2, 3, 4, 5, 6, 7, 8, 9].contains(decoded['version'])) {
         throw const FormatException('Unsupported backup format/version');
       }
       final rows = decoded['tables'] as Map<String, dynamic>;
+      final hasToday = decoded['version'] == 9;
       final legacy = decoded['version'] == 2;
       candidate.database.transaction(() {
         for (final table in tables) {
+          if (!hasToday && table == 'today_items') continue;
           if ((decoded['version'] as int) < 6 && table == 'category_states') {
             continue;
           }
@@ -849,6 +1020,7 @@ class LocalStudyRepository implements StudyRepository {
                 row[table == 'todo_topics' ? 'title' : 'text'] as String,
               );
             }
+            if (table == 'today_items') TodayItem.fromMap(row).validate();
             if (table == 'preferences' &&
                 (row['key'] as String).startsWith('windows.')) {
               continue;
@@ -882,11 +1054,16 @@ class LocalStudyRepository implements StudyRepository {
             .toList();
         for (final table in tables.reversed) {
           if (table.startsWith('todo_')) continue;
+          if (table == 'today_items') continue;
           if (['schedule_blocks', 'academic_events'].contains(table)) continue;
           db.execute('DELETE FROM $table');
         }
         final todoIds = <String, String>{};
         for (final table in tables) {
+          if (table == 'today_items') {
+            if (hasToday) _replaceToday(candidate, todoIds);
+            continue;
+          }
           if (table.startsWith('todo_')) {
             if ((decoded['version'] as int) < 5) continue;
             final restored = candidate.db.select('SELECT * FROM $table');
@@ -973,6 +1150,56 @@ class LocalStudyRepository implements StudyRepository {
     } finally {
       candidate.close();
     }
+  }
+
+  void _replaceToday(
+    LocalStudyRepository candidate,
+    Map<String, String> todoIds,
+  ) {
+    final retained = <String>{};
+    final stamp = now;
+    for (final row in candidate.db.select('SELECT * FROM today_items')) {
+      final data = Map<String, Object?>.from(row)..['updated_at'] = stamp;
+      final source = data['todo_task_id'];
+      if (source != null) {
+        final recovered = todoIds[source];
+        data['todo_task_id'] = recovered ?? source;
+        final existing = db.select(
+          'SELECT id FROM today_items WHERE plan_date=? AND todo_task_id=?',
+          [data['plan_date'], data['todo_task_id']],
+        );
+        if (existing.isNotEmpty) {
+          data['id'] = existing.single['id'];
+        } else if (recovered != null) {
+          data['id'] = _uuid.v4();
+        }
+      } else if (data['removed_at'] == null &&
+          db.select(
+            'SELECT id FROM today_items WHERE id=? AND removed_at IS NOT NULL',
+            [data['id']],
+          ).isNotEmpty) {
+        data['id'] = _uuid.v4();
+      }
+      retained.add(data['id'] as String);
+      db.execute('''
+INSERT INTO today_items (${data.keys.join(',')}) VALUES (${List.filled(data.length, '?').join(',')})
+ON CONFLICT(id) DO UPDATE SET
+ ${data.keys.where((key) => key != 'id' && key != 'created_at').map((key) => '$key=excluded.$key').join(',')}
+''', data.values.toList());
+    }
+    for (final row in db.select(
+      'SELECT id FROM today_items WHERE removed_at IS NULL',
+    )) {
+      if (!retained.contains(row['id'])) {
+        db.execute(
+          'UPDATE today_items SET removed_at=?,updated_at=? WHERE id=?',
+          [stamp, stamp, row['id']],
+        );
+      }
+    }
+    db.execute(
+      "INSERT OR REPLACE INTO sync_meta VALUES ('today_restore_pending','1')",
+    );
   }
 
   @override

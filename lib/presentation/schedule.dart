@@ -8,11 +8,13 @@ import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 import '../application/study_controller.dart';
 import '../domain/planning.dart';
+import '../domain/week.dart';
 import '../platform/schedule_png_file.dart';
 import 'common.dart';
 import 'planning_colours.dart';
 import 'schedule_export.dart';
 import 'schedule_layout.dart';
+import 'today.dart';
 
 class ScheduleScreen extends ConsumerStatefulWidget {
   final bool active;
@@ -46,7 +48,9 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
   late int day;
   bool foreground = true;
   bool exporting = false;
-  DateTime readClock() => (widget.clock ?? DateTime.now)();
+  DateTime readClock() => (widget.clock ?? ref.read(studyProvider).clock)();
+  DateTime get selectedDate => scheduleDate(Week.containing(now), day);
+  bool get isCurrentDate => LocalDate.key(selectedDate) == LocalDate.key(now);
   @override
   void initState() {
     super.initState();
@@ -221,15 +225,18 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
   }
 
   int startMinute(List<ScheduleBlock> blocks) => math.min(
-    day == now.weekday ? now.hour * 60 : 360,
+    isCurrentDate ? now.hour * 60 : 360,
     blocks.fold(360, (n, b) => math.min(n, (b.startMinute ~/ 60) * 60)),
   );
   void reveal() => WidgetsBinding.instance.addPostFrameCallback((_) {
     if (!mounted || !scroll.hasClients) return;
-    final blocks = ref.read(repositoryProvider).schedule(day);
-    final focus = day == now.weekday
+    final blocks = scheduleForDate(ref.read(repositoryProvider), selectedDate);
+    final focus = isCurrentDate
         ? WallTime.minutes(now)
-        : (blocks.firstOrNull?.startMinute ?? 480).toDouble();
+        : (blocks.isEmpty
+                  ? 480
+                  : blocks.map((b) => b.startMinute).reduce(math.min))
+              .toDouble();
     scroll.jumpTo(
       ((focus - startMinute(blocks)) * scheduleMinuteHeight - 120).clamp(
         0,
@@ -256,14 +263,16 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
 
     setState(() => exporting = true);
     final messenger = ScaffoldMessenger.of(context);
-    final stamp = DateFormat('yyyy-MM-dd-HHmmss', 'en_US').format(readClock());
+    final captured = readClock();
+    final week = Week.containing(captured);
+    final stamp = DateFormat('yyyy-MM-dd-HHmmss', 'en_US').format(captured);
     try {
       final repository = ref.read(repositoryProvider);
       final png = await renderSchedulePng(
         options: options,
         blocksByDay: {
           for (final weekday in options.days)
-            weekday: repository.schedule(weekday),
+            weekday: scheduleForDate(repository, scheduleDate(week, weekday)),
         },
         brightness: Theme.of(context).brightness,
       );
@@ -302,10 +311,20 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
         borderRadius: const BorderRadius.all(scheduleBlockRadius),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => showDialog<void>(
-            context: context,
-            builder: (_) => ScheduleEditor(weekday: day, block: block),
-          ),
+          onTap: () {
+            if (block is TodayScheduleBlock) {
+              openTodayEditor(
+                context,
+                block.task,
+                expectedDate: LocalDate.key(readClock()),
+              );
+            } else {
+              showDialog<void>(
+                context: context,
+                builder: (_) => ScheduleEditor(weekday: day, block: block),
+              );
+            }
+          },
           child: LayoutBuilder(
             builder: (context, box) {
               final content = scheduleBlockContent(
@@ -354,7 +373,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
   @override
   Widget build(BuildContext context) {
     final study = ref.watch(studyProvider),
-        blocks = study.repository.schedule(day);
+        blocks = scheduleForDate(study.repository, selectedDate);
     final start = startMinute(blocks), scheme = Theme.of(context).colorScheme;
     if (_dragAnchor case final anchor?) {
       if (anchor.weekday != day || anchor.firstMinute != start) {
@@ -425,7 +444,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
             ),
           ),
           const SizedBox(height: 6),
-          const Text('Your repeating week'),
+          Text(DateFormat('EEEE, d MMMM', 'en_US').format(selectedDate)),
           const SizedBox(height: 12),
           Wrap(
             spacing: 4,
@@ -523,7 +542,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
                                 textScale,
                               ),
                             ),
-                          if (day == now.weekday)
+                          if (isCurrentDate)
                             AnimatedPositioned(
                               key: const ValueKey('current-time-line'),
                               duration: const Duration(milliseconds: 900),

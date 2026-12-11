@@ -74,7 +74,7 @@ void main() {
         throwsA(isA<SqliteException>()),
       );
     }
-    db.execute('PRAGMA user_version=10');
+    db.execute('DROP TABLE today_items; PRAGMA user_version=10');
     final before = {
       for (final table in [...tables, 'sync_meta', 'sync_records'])
         table: db.select('SELECT * FROM $table'),
@@ -120,7 +120,7 @@ void main() {
       final objects = _tableObjects(db, 'schedule_blocks');
       _restrictPalette(db, 'schedule_blocks', "'blue','orange','green','red'");
       db.execute(
-        'ALTER TABLE academic_events DROP COLUMN colour; PRAGMA user_version=9',
+        'DROP TABLE today_items; ALTER TABLE academic_events DROP COLUMN colour; PRAGMA user_version=9',
       );
       SyncStore(repo.database).bind(account, project);
       db.execute(
@@ -250,7 +250,7 @@ void main() {
         source.saveAcademicEvent(colouredEvent(colour));
       }
       final backup = source.exportJson();
-      expect(jsonDecode(backup)['version'], 8);
+      expect(jsonDecode(backup)['version'], 9);
       target.restoreJson(backup);
       expect(
         target.schedule(1).map((b) => b.colour).toSet(),

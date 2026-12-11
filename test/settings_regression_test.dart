@@ -28,15 +28,17 @@ void main() {
     expect(c.tabOrder, [
       StudyTab.week,
       StudyTab.todo,
+      StudyTab.today,
       StudyTab.month,
       StudyTab.schedule,
       StudyTab.journal,
       StudyTab.review,
     ]);
     expect(c.tabVisible(StudyTab.journal), isFalse);
-    c.reorderTab(0, 3);
+    c.reorderTab(0, 4);
     expect(c.tabOrder, [
       StudyTab.todo,
+      StudyTab.today,
       StudyTab.month,
       StudyTab.schedule,
       StudyTab.week,
@@ -46,7 +48,7 @@ void main() {
     expect(c.setTabVisible(StudyTab.week, false), isTrue);
     expect(c.enabledTabs.first, StudyTab.todo);
     c.setTabVisible(StudyTab.week, true);
-    expect(c.tabOrder[3], StudyTab.week);
+    expect(c.tabOrder[4], StudyTab.week);
   });
 
   test(
@@ -56,7 +58,7 @@ void main() {
       addTearDown(repo.close);
       final c = StudyController(repo, watchClock: false);
       addTearDown(c.dispose);
-      c.reorderTab(5, 0);
+      c.reorderTab(6, 0);
       for (final tab in StudyTab.values.where((tab) => tab != StudyTab.month)) {
         expect(c.setTabVisible(tab, false), isTrue);
       }
@@ -284,6 +286,7 @@ void main() {
         expect(find.byKey(const ValueKey('input-Research')), findsOneWidget);
         for (final tab in [
           StudyTab.todo,
+          StudyTab.today,
           StudyTab.journal,
           StudyTab.review,
           StudyTab.schedule,

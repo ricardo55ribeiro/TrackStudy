@@ -16,8 +16,13 @@ On a new project, run these migrations in order through Supabase's SQL Editor:
 8. [008_schedule_block_colours.sql](../supabase/migrations/008_schedule_block_colours.sql)
 9. [009_monthly_event_colours.sql](../supabase/migrations/009_monthly_event_colours.sql)
 10. [010_yellow_planning_colour.sql](../supabase/migrations/010_yellow_planning_colour.sql)
+11. [011_today.sql](../supabase/migrations/011_today.sql)
 
 For an existing project, apply only missing migrations. Do not rerun applied migrations or remove existing tables. Versions 1.7.0 through 1.8.1 require all nine for synchronization. Installing first is safe for local use, but synchronization waits until the schema is available.
+
+For Today, apply [011_today.sql](../supabase/migrations/011_today.sql) once after 010. Then update the Windows and Android apps and select **Settings > Sync > Sync now** on both. Updated apps can create and edit plans offline before migration 011. Sync checks for the Today table and its fields before applying a pull or uploading changes. A missing migration leaves local data pending. Older apps can still edit, complete or delete original To-Do tasks. They cannot display or edit Today plans.
+
+The cloud keeps one linked membership per account, plan date and source task. Two offline devices can assign provisional UUIDs to the same membership. The server keeps the first UUID it receives and both devices converge on that UUID using the existing causal merge. Removal wins over concurrent edits. A device that has received the removal can explicitly add the linked task again. Deleted originals remain tombstoned and their dated links stay unavailable.
 
 Apply migration 010 and update both apps before syncing Yellow schedule blocks or academic events.
 
@@ -62,12 +67,12 @@ Open **Settings → Sync → Sign in**. On a new device, sign in before entering
 
 ## Privacy and behavior
 
-- All eleven private tables enforce per-user RLS. The merge RPC runs with the caller's privileges and authenticated ownership; cross-account references are constrained. Keep these protections enabled even though the publishable client key is public.
+- All twelve private tables enforce per-user RLS. The merge RPC uses the caller's privileges and authenticated ownership. The Today source reference requires the same account as the original task.
 - Records save to SQLite immediately. Pending edits survive restarts and retry after network failures. Changes merge by UUID and causal history; genuine concurrent conflicts retain recovery copies. Repeated synchronization does not create a new entry for an existing UUID.
 - Local data binds to its account/project. Sign-out removes the saved session but retains local records and pending changes. Use a separate OS profile/device for a separate account.
 - Session credentials use platform secure storage. SQLite databases and JSON backups are not encrypted; keep them private. Backups do not contain authentication tokens.
 - Tab order, tab visibility, theme and Windows background/startup preferences remain local. Android can suspend synchronization until the app resumes.
-- Restore does not erase cloud history. For older features, cloud records missing from a restored backup can return on a later sync. Format 5 backups explicitly tombstone omitted to-do records; formats 2 through 4 leave to-do data unchanged.
+- Restore keeps cloud tombstones. For older features, cloud records missing from a restored backup can return on a later sync. Formats 5 and later mark omitted To-Do rows as deleted. Formats 2 through 4 leave To-Do data unchanged. Format 9 also marks omitted Today items as removed, including cloud-only items in the first full pull after restore.
 - To-do topics and tasks use permanent deletion timestamps. Deletion wins over concurrent edits and late tasks inherit their deleted topic's timestamp. Explicit backup recovery gives previously deleted to-do records new IDs so stale devices cannot revive the original records. Older backups preserve to-do data because they never contained it.
 - Explicit Windows `--data-dir` test/demo launches disable cloud sign-in and sync, keeping fixtures separate from a saved account.
 

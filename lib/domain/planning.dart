@@ -218,6 +218,7 @@ List<SchedulePlacement> layoutSchedule(List<ScheduleBlock> blocks) {
 enum StudyTab {
   week,
   todo,
+  today,
   journal,
   review,
   schedule,
@@ -226,6 +227,7 @@ enum StudyTab {
   String get label => switch (this) {
     week => 'Progress Bars',
     todo => 'To-Do List',
+    today => 'Today',
     journal => 'Research Journal',
     review => 'Weekly Review',
     schedule => 'Daily Schedule',
@@ -261,6 +263,10 @@ abstract final class StudyTabOrder {
     if (!tabs.contains(StudyTab.todo)) {
       order.remove(StudyTab.todo);
       order.insert(order.indexOf(StudyTab.week) + 1, StudyTab.todo);
+    }
+    if (!tabs.contains(StudyTab.today)) {
+      order.remove(StudyTab.today);
+      order.insert(order.indexOf(StudyTab.todo) + 1, StudyTab.today);
     }
     return List.unmodifiable(order);
   }

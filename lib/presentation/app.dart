@@ -14,6 +14,7 @@ import 'schedule.dart';
 import 'monthly.dart';
 import 'android_navigation.dart';
 import 'todo.dart';
+import 'today.dart';
 
 class TrackStudyApp extends ConsumerWidget {
   const TrackStudyApp({super.key});
@@ -276,6 +277,10 @@ class _StudyShellState extends ConsumerState<StudyShell> {
                           StudyTab.todo =>
                             page == StudyTab.todo
                                 ? const TodoScreen()
+                                : const SizedBox(),
+                          StudyTab.today =>
+                            page == StudyTab.today
+                                ? TodayScreen(showHeading: !android)
                                 : const SizedBox(),
                           StudyTab.journal => const JournalScreen(),
                           StudyTab.review => ReviewScreen(

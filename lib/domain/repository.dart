@@ -2,6 +2,7 @@ import 'models.dart';
 import 'week.dart';
 import 'planning.dart';
 import 'todo.dart';
+import 'today.dart';
 
 abstract interface class StudyRepository {
   String get location;
@@ -32,6 +33,7 @@ abstract interface class StudyRepository {
   void deleteAcademicEvent(String id);
   List<TodoTopic> todoTopics();
   List<TodoTask> todoTasks(String topicId);
+  TodoTask? todoTask(String id);
   String addTodoTopic(String title);
   void renameTodoTopic(String id, String title);
   void deleteTodoTopic(String id);
@@ -40,8 +42,21 @@ abstract interface class StudyRepository {
   void editTodoTask(String id, String text);
   void deleteTodoTask(String id);
   void reorderTodoTasks(String topicId, List<String> ids);
-  void completeTodoTask(String id);
+  String? completeTodoTask(String id);
   void restoreTodoTask(String id, {String? undoCompletion});
+  List<TodayTask> todayTasks(String date);
+  int addTodayFromTodo(String date, Iterable<String> ids);
+  String addTodayTask(String date, String text);
+  void saveTodayTime(
+    String id,
+    String date,
+    int? start,
+    int? end,
+    ScheduleColour colour, {
+    String? text,
+  });
+  void setTodayCompleted(String id, String date, bool completed);
+  void removeTodayTask(String id, String date);
   String preference(String key, String fallback);
   void setPreference(String key, String value);
   String exportJson();

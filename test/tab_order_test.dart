@@ -26,6 +26,7 @@ void main() {
           StudyTab.month,
           StudyTab.week,
           StudyTab.todo,
+          StudyTab.today,
           StudyTab.journal,
           StudyTab.review,
           StudyTab.schedule,
@@ -34,10 +35,17 @@ void main() {
       expect(StudyTabOrder.decode('["schedule"]'), [
         StudyTab.week,
         StudyTab.todo,
+        StudyTab.today,
         StudyTab.schedule,
         StudyTab.journal,
         StudyTab.review,
         StudyTab.month,
+      ]);
+      expect(StudyTabOrder.decode('["week","month","today","todo"]').take(4), [
+        StudyTab.week,
+        StudyTab.month,
+        StudyTab.today,
+        StudyTab.todo,
       ]);
     },
   );
@@ -49,7 +57,7 @@ void main() {
       var repo = LocalStudyRepository(StudyDatabase(sqlite3.open(path)));
       var c = StudyController(repo, watchClock: false);
       try {
-        c.reorderTab(5, 0);
+        c.reorderTab(6, 0);
         c.setTabVisible(StudyTab.month, false);
         c.setTabVisible(StudyTab.week, false);
         final order = c.tabOrder;
@@ -63,7 +71,7 @@ void main() {
         expect(c.tabVisible(StudyTab.week), isFalse);
         c.setTabVisible(StudyTab.month, true);
         expect(c.tabOrder, order);
-        c.reorderTab(0, 5);
+        c.reorderTab(0, 6);
         expect(c.tabOrder, StudyTab.values);
         repo.restoreJson(backup);
         expect(c.tabOrder, order);
@@ -94,8 +102,8 @@ void main() {
     ).synchronize(account, project, () => true);
     await sync(pc);
     await sync(phone);
-    a.reorderTab(4, 0);
-    b.reorderTab(5, 0);
+    a.reorderTab(5, 0);
+    b.reorderTab(6, 0);
     a.setTabVisible(StudyTab.journal, false);
     expect(
       SyncStore(pc.database).pending + SyncStore(phone.database).pending,

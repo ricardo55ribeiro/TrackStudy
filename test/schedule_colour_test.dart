@@ -52,7 +52,7 @@ void main() {
       final raw = repo.database.handle;
       repo.deleteSchedule(repo.schedule(1).first.id);
       raw.execute(
-        'ALTER TABLE schedule_blocks DROP COLUMN colour; ALTER TABLE academic_events DROP COLUMN colour; PRAGMA user_version=8',
+        'DROP TABLE today_items; ALTER TABLE schedule_blocks DROP COLUMN colour; ALTER TABLE academic_events DROP COLUMN colour; PRAGMA user_version=8',
       );
       List<Map<String, Object?>> rows(String table) => raw
           .select('SELECT * FROM $table')
@@ -115,7 +115,7 @@ void main() {
         source.saveSchedule(colouredBlock(colour));
       }
       final backup = source.exportJson();
-      expect(jsonDecode(backup)['version'], 8);
+      expect(jsonDecode(backup)['version'], 9);
       target.restoreJson(backup);
       expect(
         target.schedule(1).map((b) => b.colour).toSet(),

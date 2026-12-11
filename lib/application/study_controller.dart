@@ -6,6 +6,8 @@ import '../domain/models.dart';
 import '../domain/repository.dart';
 import '../domain/week.dart';
 import '../domain/planning.dart';
+import '../domain/todo.dart';
+import '../domain/today.dart';
 
 final repositoryProvider = Provider<StudyRepository>(
   (ref) => throw UnimplementedError('Repository must be supplied at startup'),
@@ -18,15 +20,19 @@ class StudyController extends ChangeNotifier with WidgetsBindingObserver {
   final StudyRepository repository;
   final DateTime Function() clock;
   late Week current, selected;
+  late String todayDate;
   List<WeeklyProgress> progress = [];
   String? error;
   Timer? _timer;
+  final _completionGrace = <String, ({String stamp, Timer timer})>{};
   StudyController(
     this.repository, {
     DateTime Function()? clock,
     bool watchClock = true,
   }) : clock = clock ?? DateTime.now {
-    current = Week.containing(this.clock());
+    final now = this.clock();
+    todayDate = LocalDate.key(now);
+    current = Week.containing(now);
     selected = current;
     refresh();
     if (watchClock) {
@@ -139,6 +145,7 @@ class StudyController extends ChangeNotifier with WidgetsBindingObserver {
       perform(() => repository.setPreference('theme', value.name));
   void refresh() {
     try {
+      _discardStaleCompletions();
       progress = repository.loadWeek(selected, current: current);
       error = null;
     } catch (e) {
@@ -161,8 +168,77 @@ class StudyController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  bool isInCompletionGrace(TodoTask task) =>
+      task.completed && _completionGrace[task.id]?.stamp == task.completedAt;
+
+  void _cancelCompletion(String id) =>
+      _completionGrace.remove(id)?.timer.cancel();
+
+  void _discardStaleCompletions() {
+    for (final id in _completionGrace.keys.toList()) {
+      if (repository.todoTask(id)?.completedAt != _completionGrace[id]!.stamp) {
+        _cancelCompletion(id);
+      }
+    }
+  }
+
+  bool setTodoCompleted(TodoTask task, bool completed) =>
+      perform(() => _setTodoCompleted(task, completed));
+
+  bool setTodayCompleted(TodayTask task, bool completed) => perform(() {
+    final item = task.item;
+    requireCurrentDate(item.planDate);
+    if (task.source case final source?) {
+      if (!repository
+          .todayTasks(item.planDate)
+          .any((t) => t.item.id == item.id)) {
+        throw const FormatException('This Today item is no longer available.');
+      }
+      _setTodoCompleted(source, completed);
+    } else {
+      repository.setTodayCompleted(item.id, item.planDate, completed);
+    }
+  });
+
+  void _setTodoCompleted(TodoTask task, bool completed) {
+    final latest = repository.todoTask(task.id);
+    if (latest == null || latest.completedAt != task.completedAt) {
+      throw const FormatException('This task changed. Try again.');
+    }
+    if (latest.completed == completed) return;
+    if (!completed) {
+      repository.restoreTodoTask(
+        task.id,
+        undoCompletion: isInCompletionGrace(latest) ? latest.completedAt : null,
+      );
+      _cancelCompletion(task.id);
+      return;
+    }
+    final stamp = repository.completeTodoTask(task.id);
+    if (stamp == null) return;
+    _cancelCompletion(task.id);
+    _completionGrace[task.id] = (
+      stamp: stamp,
+      timer: Timer(const Duration(seconds: 5), () {
+        _completionGrace.remove(task.id);
+        notifyListeners();
+      }),
+    );
+  }
+
+  void requireCurrentDate(String expected) {
+    checkClock();
+    if (expected != todayDate) {
+      throw const FormatException('The date changed. Reopen this dialog.');
+    }
+  }
+
   void checkClock() {
-    final next = Week.containing(clock());
+    final now = clock();
+    final date = LocalDate.key(now);
+    final dateChanged = date != todayDate;
+    todayDate = date;
+    final next = Week.containing(now);
     if (next != current) {
       final following = selected == current;
       current = next;
@@ -170,6 +246,8 @@ class StudyController extends ChangeNotifier with WidgetsBindingObserver {
         selected = current;
       }
       refresh();
+    } else if (dateChanged) {
+      notifyListeners();
     }
   }
 
@@ -209,6 +287,9 @@ class StudyController extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    for (final id in _completionGrace.keys.toList()) {
+      _cancelCompletion(id);
+    }
     _timer?.cancel();
     if (_timer != null) {
       WidgetsBinding.instance.removeObserver(this);

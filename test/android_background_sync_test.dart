@@ -238,6 +238,89 @@ void main() {
   );
 
   test(
+    'Android foreground and headless Today sync wait for migration 011',
+    () async {
+      store.setMeta(setting, '$account:fixture');
+      final topic = repository.addTodoTopic('Research');
+      final source = repository.addTodoTask(topic, 'Release audit task');
+      const date = '2026-12-11';
+      expect(repository.addTodayFromTodo(date, [source]), 1);
+      final today = repository.todayTasks(date).single.item.id;
+      final pending = store.pending;
+      final cloud = FakeCloud();
+      final uploads = <String>[];
+      var ready = false;
+      var todayPulls = 0;
+      Future<Response> serve(Request request) async {
+        if (request.method == 'GET') {
+          final table = request.url.pathSegments.last;
+          if (table == 'today_items') {
+            todayPulls++;
+            expect(
+              request.url.queryParameters['select']!.split(','),
+              containsAll(['plan_date', 'todo_task_id', 'removed_at']),
+            );
+            if (!ready) {
+              return jsonResponse({
+                'code': 'PGRST205',
+                'message': 'Today table is absent',
+              }, 404);
+            }
+          }
+          return jsonResponse(cloud.tables[table]!.values.toList());
+        }
+        final payload = jsonDecode(request.body) as SyncRow;
+        final table = payload['p_table'] as String;
+        uploads.add(table);
+        return jsonResponse(
+          await cloud.merge(table, payload['p_row'] as SyncRow),
+        );
+      }
+
+      final session = AndroidSyncSession(
+        configuration: config,
+        store: store,
+        gate: SyncGate('$path.sync-lock'),
+        storage: storage,
+        createHttpClient: () => MockClient(serve),
+      );
+      addTearDown(session.dispose);
+      await session.restore();
+      final firstPass = Completer<void>();
+      final foreground = SyncController(
+        store: store,
+        project: project,
+        configured: true,
+        backup: () async {},
+      )..onApplied = () => firstPass.complete();
+      addTearDown(foreground.dispose);
+      foreground.connect(session, session.gateway);
+      await firstPass.future.timeout(const Duration(seconds: 5));
+      foreground.onApplied = null;
+      expect(foreground.error, contains('SQL migrations'));
+      expect(await run(serve), isTrue);
+      expect(todayPulls, 2);
+      expect(uploads, isEmpty);
+      expect(store.pending, pending);
+      expect(store.meta('last_sync'), isEmpty);
+      expect(repository.todayTasks(date).single.item.id, today);
+
+      ready = true;
+      expect(await run(serve), isTrue);
+      expect(
+        uploads.indexOf('todo_tasks'),
+        lessThan(uploads.indexOf('today_items')),
+      );
+      expect(cloud.tables['today_items']![today]!['todo_task_id'], source);
+      await foreground.sync(manual: true);
+      expect(foreground.error, isNull);
+      expect(todayPulls, 4);
+      expect(store.pending, 0);
+      expect(repository.todayTasks(date).single.item.id, today);
+    },
+  );
+
+  test(
     'network failure keeps pending data and limits immediate retries',
     () async {
       store.setMeta(setting, '$account:fixture');

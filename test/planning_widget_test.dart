@@ -33,6 +33,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const ValueKey('tab-schedule')));
       await tester.tap(find.byKey(const ValueKey('tab-schedule')));
       await pumpSchedule(tester);
       await tester.tap(find.byKey(const ValueKey('weekday-1')));

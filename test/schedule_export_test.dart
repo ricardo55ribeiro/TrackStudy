@@ -11,10 +11,12 @@ import 'package:trackstudy/application/study_controller.dart';
 import 'package:trackstudy/data/database.dart';
 import 'package:trackstudy/data/local_repository.dart';
 import 'package:trackstudy/domain/planning.dart';
+import 'package:trackstudy/domain/today.dart';
 import 'package:trackstudy/platform/schedule_png_file.dart';
 import 'package:trackstudy/presentation/planning_colours.dart';
 import 'package:trackstudy/presentation/schedule.dart';
 import 'package:trackstudy/presentation/schedule_export.dart';
+import 'package:trackstudy/presentation/schedule_layout.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -278,6 +280,66 @@ void main() {
       true,
     ]);
   });
+
+  test(
+    'PNG adds dates only when a dated interval is in the exported hours',
+    () async {
+      const recurring = ScheduleBlock(
+        id: 'class',
+        title: 'Class',
+        weekday: 4,
+        startMinute: 540,
+        endMinute: 600,
+      );
+      const task = TodayTask(
+        TodayItem(
+          id: 'dated',
+          planDate: '2026-12-10',
+          position: 0,
+          text: 'Read',
+          createdAt: '',
+          updatedAt: '',
+          startMinute: 620,
+          endMinute: 680,
+          colour: ScheduleColour.yellow,
+        ),
+        null,
+      );
+      final dated = TodayScheduleBlock(task, 4);
+      Future<Uint8List> render(int end, List<ScheduleBlock> blocks) =>
+          renderSchedulePng(
+            options: ScheduleExportOptions(
+              days: {4, 5},
+              startHour: 8,
+              endHour: end,
+            ),
+            blocksByDay: {4: blocks},
+            brightness: Brightness.light,
+          );
+      expect(
+        await render(10, [recurring, dated]),
+        await render(10, [recurring]),
+      );
+      final bytes = await render(12, [recurring, dated]);
+      final codec = await ui.instantiateImageCodec(bytes);
+      addTearDown(codec.dispose);
+      final image = (await codec.getNextFrame()).image;
+      addTearDown(image.dispose);
+      final pixels = (await image.toByteData())!;
+      int pixel(int x, int y) => pixels.getUint32((y * image.width + x) * 4);
+      // Both exported weekdays receive dates, including the empty Friday column
+      for (final (left, right) in [(100, 340), (410, 640)]) {
+        expect(
+          {
+            for (var y = 31; y < 44; y++)
+              for (var x = left; x < right; x++) pixel(x, y),
+          }.length,
+          greaterThan(1),
+        );
+      }
+      expect(pixel(350, 260), isNot(pixel(350, 400)));
+    },
+  );
 
   test('PNG dimensions follow the selected day count and hour range', () async {
     for (final (days, start, end, width, height) in [

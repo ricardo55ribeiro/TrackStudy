@@ -6,7 +6,17 @@ In **Settings > Data**, check the database path, export your data as JSON or res
 
 SQLite databases and JSON backups are plaintext. Keep them private. Use **Export JSON** for a backup while the app is open. If you need to copy the SQLite database directly, quit the app first. [Sync and restore behaviour](SUPABASE.md#privacy-and-behavior)
 
-TrackStudy 1.8.1 uses SQLite schema 10 and writes JSON backup format 8. It can also import formats 2 through 7. Formats 2 through 4 leave existing to-do records intact. Restoring a backup that includes to-do data can remove topics and tasks from synced devices if they are absent from the backup. Formats 2 through 5 preserve archive decisions for categories they restore. Format 8 requires an updated app for restore. Upgrading to schema 10 preserves existing schedule colours and sets existing academic events to Blue. [To-do backup and upgrade details](TODO_LIST_RELEASE.md#persistence-and-synchronization)
+The Today update uses SQLite schema 12 and writes JSON backup format 9. The upgrade creates an empty Today table. It preserves existing tasks, schedules, preferences and pending sync changes. Updated apps can import formats 2 through 9. Formats 2 through 4 leave existing to-do records intact. Restoring a backup that includes to-do data can remove topics and tasks from synced devices if they are absent from the backup. Formats 2 through 5 preserve archive decisions for categories they restore. [To-do backup and upgrade details](TODO_LIST_RELEASE.md#persistence-and-synchronization)
+
+## Today
+
+Use **Today > +** to select incomplete To-Do tasks or create a day-only task. Today preserves the order in which you add tasks. Select a row to set or clear its time, choose a colour or remove it. New items start without a time and use Black when scheduled.
+
+Today stores a local calendar date and up to one wall-clock interval per item. A linked item takes its name and completion from the original To-Do task. Checking a linked item saves the original completion immediately. To-Do List keeps it in the active section for the usual five seconds, even if you switch tabs. Day-only items keep their own text and completion. Removed linked items can be added again with no interval and the default colour.
+
+Daily Schedule shows planned items on their exact dates in the current Monday-to-Sunday week. Its PNG export includes dates in the weekday headings when the selected hours contain a Today interval. Previous plans stay in storage. At midnight Today opens the new date without carrying any tasks forward.
+
+Formats 2 through 8 leave existing Today records in place. If restoring To-Do data deletes a source, its linked Today entries become unavailable. Format 9 replaces the Today plan data. It records removals for omitted items, including cloud items first seen on the next full sync. If the restore recovers a permanently deleted source under a new ID, it restores the linked Today entry against that new source. Restoring a permanently removed day-only item from format 9 also uses a new ID. [Sync setup and compatibility](SUPABASE.md#database-setup)
 
 ## Weekly goal history
 
@@ -21,3 +31,5 @@ On upgrade from a version with only global category flags, disabled categories b
 ## Tab visibility
 
 Use **Settings > Tabs on this device** to show, hide or reorder tabs. Hiding a tab preserves its position and records. Keep at least one tab visible. The app opens the first visible tab on startup. These settings stay on the device.
+
+Today is visible by default. The first upgrade inserts it after To-Do List in existing orders. Once saved, its position follows the device's custom order.

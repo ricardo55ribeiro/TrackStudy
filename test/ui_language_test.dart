@@ -7,6 +7,7 @@ void main() {
     expect(StudyTab.values.map((tab) => tab.label), [
       'Progress Bars',
       'To-Do List',
+      'Today',
       'Research Journal',
       'Weekly Review',
       'Daily Schedule',

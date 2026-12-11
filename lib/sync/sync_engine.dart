@@ -26,12 +26,16 @@ class SyncEngine {
       });
     }
     final remote = await gateway.pull(account);
+    if (!remote.containsKey('today_items')) {
+      throw const FormatException('Sync needs the Today database migration.');
+    }
     store.apply(
       remote,
       account,
       bootstrap: store.meta('initial_sync').isEmpty,
       guard: guard,
       markInitialSync: true,
+      fullPull: true,
     );
     for (final table in syncTables) {
       // Read children after parents so reconciled goal IDs reach every upload.

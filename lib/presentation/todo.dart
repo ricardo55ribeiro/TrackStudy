@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,7 +19,6 @@ class TodoScreen extends ConsumerStatefulWidget {
 }
 
 class _TodoScreenState extends ConsumerState<TodoScreen> {
-  final pending = <String, ({String completedAt, Timer timer})>{};
   final expanded = <String>{};
   final scroll = ScrollController();
   EdgeDraggingAutoScroller? topicAutoScroller;
@@ -33,9 +31,6 @@ class _TodoScreenState extends ConsumerState<TodoScreen> {
   @override
   void dispose() {
     topicAutoScroller?.stopAutoScroll();
-    for (final value in pending.values) {
-      value.timer.cancel();
-    }
     scroll.dispose();
     super.dispose();
   }
@@ -198,36 +193,6 @@ class _TodoScreenState extends ConsumerState<TodoScreen> {
     },
   );
 
-  void toggle(TodoTask task) {
-    final c = ref.read(studyProvider);
-    if (task.completed) {
-      final grace = pending[task.id];
-      if (c.perform(
-        () => c.repository.restoreTodoTask(
-          task.id,
-          undoCompletion: grace?.completedAt,
-        ),
-      )) {
-        pending.remove(task.id)?.timer.cancel();
-        setState(() {});
-      }
-      return;
-    }
-    if (!c.perform(() => c.repository.completeTodoTask(task.id))) return;
-    final completed = c.repository
-        .todoTasks(task.topicId)
-        .firstWhere((t) => t.id == task.id);
-    pending.remove(task.id)?.timer.cancel();
-    pending[task.id] = (
-      completedAt: completed.completedAt!,
-      timer: Timer(const Duration(seconds: 5), () {
-        // Placement only: expiry never writes over a newer remote edit
-        if (mounted) setState(() => pending.remove(task.id));
-      }),
-    );
-    setState(() {});
-  }
-
   Future<void> editor({
     TodoTopic? topic,
     TodoTask? task,
@@ -336,7 +301,8 @@ class _TodoScreenState extends ConsumerState<TodoScreen> {
                   ? 'Restore ${task.text}'
                   : 'Complete ${task.text}',
               value: task.completed,
-              onChanged: (_) => toggle(task),
+              onChanged: (value) =>
+                  ref.read(studyProvider).setTodoCompleted(task, value!),
             ),
           ),
           Expanded(child: body),
@@ -352,15 +318,6 @@ class _TodoScreenState extends ConsumerState<TodoScreen> {
     final tasks = {
       for (final topic in topics) topic.id: c.repository.todoTasks(topic.id),
     };
-    final all = {
-      for (final list in tasks.values)
-        for (final task in list) task.id: task,
-    };
-    for (final id in pending.keys.toList()) {
-      if (all[id]?.completedAt != pending[id]!.completedAt) {
-        pending.remove(id)?.timer.cancel();
-      }
-    }
     expanded.retainAll(topics.map((t) => t.id));
     if (topicDrag != null && !topics.any((t) => t.id == topicDrag!.id)) {
       topicAutoScroller?.stopAutoScroll();
@@ -491,17 +448,15 @@ class _TodoScreenState extends ConsumerState<TodoScreen> {
     List<TodoTask> tasks,
     List<String> order,
   ) {
-    final active = tasks
-        .where((t) => !t.completed || pending.containsKey(t.id))
-        .toList();
-    final finished =
-        tasks.where((t) => t.completed && !pending.containsKey(t.id)).toList()
-          ..sort((a, b) {
-            final date = DateTime.parse(
-              b.completedAt!,
-            ).compareTo(DateTime.parse(a.completedAt!));
-            return date != 0 ? date : a.id.compareTo(b.id);
-          });
+    final grace = ref.read(studyProvider).isInCompletionGrace;
+    final active = tasks.where((t) => !t.completed || grace(t)).toList();
+    final finished = tasks.where((t) => t.completed && !grace(t)).toList()
+      ..sort((a, b) {
+        final date = DateTime.parse(
+          b.completedAt!,
+        ).compareTo(DateTime.parse(a.completedAt!));
+        return date != 0 ? date : a.id.compareTo(b.id);
+      });
     final inset = pageInset(context);
     final isExpanded = expanded.contains(topic.id);
     return [

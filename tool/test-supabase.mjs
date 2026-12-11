@@ -1,12 +1,16 @@
 // Isolated PostgreSQL/WASM checks. Never connects to a user's Supabase project.
 // npm install --prefix .tools/sql-test --no-audit --no-fund @electric-sql/pglite@0.5.8
 // node tool/test-supabase.mjs
+// node tool/test-supabase.mjs --populated-upgrade
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 const { PGlite } = await import('../.tools/sql-test/node_modules/@electric-sql/pglite/dist/index.js');
 const db = new PGlite();
 const a = randomUUID(), b = randomUUID();
+const populatedUpgrade = process.argv.includes('--populated-upgrade');
+const legacyTables = ['categories','weekly_goals','entries','journal','reviews','sync_conflicts',
+  'schedule_blocks','academic_events','todo_topics','todo_tasks','category_states'];
 let checks = 0;
 const check = (value, message) => { assert.ok(value, message); checks++; };
 const rejects = async (callback, message) => { await assert.rejects(callback, message); checks++; };
@@ -23,7 +27,8 @@ try {
     grant execute on function auth.uid() to authenticated, anon;
   `);
   await db.query('insert into auth.users values ($1),($2)',[a,b]);
-  for (const file of ['001_initial.sql','002_sync.sql','003_causal_sync.sql','004_schedule_and_events.sql','005_journal_answers_schedule_description.sql','006_todo_list.sql','007_progress_bar_archiving.sql','008_schedule_block_colours.sql','009_monthly_event_colours.sql','010_yellow_planning_colour.sql']) {
+  for (const file of ['001_initial.sql','002_sync.sql','003_causal_sync.sql','004_schedule_and_events.sql','005_journal_answers_schedule_description.sql','006_todo_list.sql','007_progress_bar_archiving.sql','008_schedule_block_colours.sql','009_monthly_event_colours.sql','010_yellow_planning_colour.sql','011_today.sql']) {
+    if (populatedUpgrade && file === '011_today.sql') continue;
     const legacyJournal=randomUUID(), legacyBlock=randomUUID();
     if(file.startsWith('005')) {
       await db.query("insert into public.journal(id,user_id,learned,question,next,experiment) values ($1,$2,'Existing','Why?','Next','{}')",[legacyJournal,a]);
@@ -381,7 +386,75 @@ try {
   await rejects(()=>db.exec('delete from public.category_states'),'Lifecycle physical deletion denied');
   await rejects(()=>merge('category_states',{...lifecycleRestored,id:randomUUID(),week_start:'2026-10-13'}),'Lifecycle rejects a non-Monday date');
   await rejects(()=>db.query('update public.category_states set week_start=$1 where id=$2',['2026-12-07',lifecycleRestored.id]),'Existing lifecycle identity cannot move to another week');
-  const privateTables=['categories','weekly_goals','entries','journal','reviews','sync_conflicts','schedule_blocks','academic_events','todo_topics','todo_tasks','category_states'];
+  const sourceTopic = await merge('todo_topics',{...stamp,id:randomUUID(),title:'Today source',position:0,deleted_at:null});
+  const sourceTask = await merge('todo_tasks',{...stamp,id:randomUUID(),topic_id:sourceTopic.id,
+    text:'Original',position:0,completed_at:null,deleted_at:null});
+  if (populatedUpgrade) {
+    await db.exec('reset role');
+    const records = async table => (await db.query(
+      `select to_jsonb(t) r from public.${table} t order by to_jsonb(t)::text`,
+    )).rows;
+    const snapshot = new Map();
+    for (const table of legacyTables) {
+      snapshot.set(table, await records(table));
+      check(snapshot.get(table).length>0,`010 fixture has existing ${table}`);
+    }
+    const policies = async () => (await db.query(
+      'select * from pg_policies where schemaname=$1 and tablename=any($2::text[]) order by tablename,policyname',
+      ['public',legacyTables],
+    )).rows;
+    const grants = async () => (await db.query(
+      "select relname,relrowsecurity,relforcerowsecurity,relacl::text from pg_class where relnamespace='public'::regnamespace and relname=any($1::text[]) order by relname",
+      [legacyTables],
+    )).rows;
+    const mergePolicy = async () => (await db.query(
+      "select prosecdef,proacl::text,proconfig from pg_proc where oid='public.trackstudy_merge(text,jsonb)'::regprocedure",
+    )).rows;
+    const before = [await policies(),await grants(),await mergePolicy()];
+    await db.exec(await readFile(new URL('../supabase/migrations/011_today.sql',import.meta.url),'utf8'));
+    for (const table of legacyTables) {
+      assert.deepEqual(await records(table),snapshot.get(table),`011 changed existing ${table}`);
+      checks++;
+    }
+    assert.deepEqual([await policies(),await grants(),await mergePolicy()],before,'011 changed existing access policies or grants');
+    checks++;
+    check((await records('today_items')).length===0,'011 adds no dated items to existing accounts');
+    await db.exec('set role authenticated');
+    await asUser(a);
+  }
+  const today = {...stamp,id:randomUUID(),plan_date:'2026-12-10',todo_task_id:sourceTask.id,text:null,
+    position:0,colour:'black',start_minute:null,end_minute:null,completed_at:null,removed_at:null};
+  const canonicalToday = await merge('today_items',today);
+  const otherToday = await merge('today_items',{...today,id:randomUUID(),sync_writer:'device-b'});
+  check(otherToday.id===canonicalToday.id,'Offline additions converge to one Today identity');
+  check((await db.query('select count(*)::int n from public.today_items')).rows[0].n===1,'Only one linked membership exists');
+  const removedToday = await merge('today_items',{...otherToday,sync_version:2,removed_at:stamp.created_at});
+  const staleToday = await merge('today_items',{...otherToday,sync_writer:'device-a',sync_version:9,start_minute:541,end_minute:621});
+  check(staleToday.removed_at===removedToday.removed_at,'Removal wins over a higher concurrent version');
+  const readdedToday = await merge('today_items',{...removedToday,sync_writer:'device-c',sync_version:10,removed_at:null,position:1});
+  check(readdedToday.removed_at===null && readdedToday.start_minute===null,'A re-add that saw the removal survives the unseen stale edit');
+  const retryRemoval = await merge('today_items',staleToday);
+  check(retryRemoval.removed_at===null,'Retrying the observed removal cannot undo the re-add');
+  const timedToday = await merge('today_items',{...readdedToday,sync_version:11,start_minute:1415,end_minute:1440,colour:'yellow'});
+  const clearedToday = await merge('today_items',{...timedToday,sync_version:12,start_minute:null,end_minute:null});
+  check(clearedToday.end_minute===null && clearedToday.colour==='yellow','Explicit null clears the interval and preserves colour');
+  const omittedTime = {...clearedToday,sync_version:13};
+  delete omittedTime.start_minute;
+  await rejects(()=>merge('today_items',omittedTime),'An omitted time field cannot clear an interval');
+  for (const bad of [
+    {plan_date:'2026-02-31'}, {start_minute:25}, {start_minute:1440,end_minute:1441},
+    {start_minute:45.5,end_minute:60}, {colour:'purple'}, {text:'Independent name'},
+    {completed_at:stamp.created_at},
+  ]) {
+    await rejects(()=>merge('today_items',{...clearedToday,...bad,sync_version:13}),'Malformed Today payload rejected');
+  }
+  const standaloneToday = await merge('today_items',{...today,id:randomUUID(),todo_task_id:null,text:'Today only'});
+  const deletedStandalone = await merge('today_items',{...standaloneToday,sync_version:2,removed_at:stamp.created_at});
+  const keptDeleted = await merge('today_items',{...deletedStandalone,sync_version:3,removed_at:null});
+  check(keptDeleted.removed_at!==null,'Standalone removal is permanent for the UUID');
+  await merge('todo_tasks',{...sourceTask,sync_version:2,deleted_at:stamp.created_at});
+  check((await db.query('select todo_task_id from public.today_items where id=$1',[canonicalToday.id])).rows[0].todo_task_id===sourceTask.id,'Older To-Do deletion preserves the issued reference');
+  const privateTables=[...legacyTables,'today_items'];
   const privateRows={};
   for(const table of privateTables) {
     privateRows[table]=(await db.query(`select to_jsonb(t) r from public.${table} t limit 1`)).rows[0].r;
@@ -404,6 +477,11 @@ try {
   await rejects(() => merge('entries',{...entry,id:randomUUID()}),'Composite FK/entry validation must reject cross-user goal references');
   await rejects(() => merge('weekly_goals',{...goal,id:randomUUID(),week_start:'2026-10-12'}),'Composite FK rejects cross-user category references');
   await rejects(() => merge('category_states',{...lifecycle,id:randomUUID(),week_start:'2026-12-07'}),'Lifecycle composite FK rejects cross-user category references');
+  await rejects(() => merge('today_items',{...today,id:randomUUID()}),'Today merge rejects cross-account sources');
+  await rejects(() => db.query(
+    'insert into public.today_items(id,user_id,plan_date,todo_task_id,position) values($1,$2,$3,$4,0)',
+    [randomUUID(),b,today.plan_date,sourceTask.id],
+  ),'Today composite foreign key rejects direct cross-account sources');
   for (const table of privateTables) {
     const forged={...privateRows[table],id:randomUUID(),record_id:randomUUID(),user_id:a};
     await rejects(()=>db.query(`insert into public.${table} select * from jsonb_populate_record(null::public.${table},$1::jsonb)`,[JSON.stringify(forged)]),`${table}: direct insert cannot impersonate another owner`);

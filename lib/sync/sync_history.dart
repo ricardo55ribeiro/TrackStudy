@@ -31,6 +31,25 @@ Map<String, int> historyOf(SyncRow row) {
 bool coversHistory(Map<String, int> a, Map<String, int> b) =>
     b.entries.every((e) => (a[e.key] ?? 0) >= e.value);
 
+// A linked membership can be re-added after observing its removal
+bool? todayRemovalWinner(
+  SyncRow incoming,
+  SyncRow existing,
+  Map<String, int> incomingHistory,
+  Map<String, int> existingHistory,
+) {
+  final removed = incoming['removed_at'] != null;
+  if (removed == (existing['removed_at'] != null)) return null;
+  if (incoming['todo_task_id'] == null) return removed;
+  final removal = removed ? incoming : existing;
+  final activeHistory = removed ? existingHistory : incomingHistory;
+  // The removal can have merged unrelated edits since the other device saw it
+  final observed =
+      (activeHistory[removal['sync_writer']] ?? 0) >=
+      (removal['sync_version'] as int);
+  return removed != observed;
+}
+
 Map<String, int> mergeHistory(Map<String, int> a, Map<String, int> b) => {
   ...a,
   for (final key in b.keys) key: (a[key] ?? 0) > b[key]! ? a[key]! : b[key]!,

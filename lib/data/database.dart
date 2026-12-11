@@ -33,7 +33,7 @@ class StudyDatabase {
     handle.execute('PRAGMA synchronous = FULL');
   }
 
-  static const version = 11;
+  static const version = 12;
   static const _planningColourColumn =
       "colour TEXT NOT NULL DEFAULT 'blue' CHECK(colour IN ('blue','orange','green','red','black','yellow'))";
   int get _schemaVersion =>
@@ -332,8 +332,62 @@ END;
  $_planningColourColumn
 ''');
       }
+      if (old < 12) _createToday();
       handle.execute('PRAGMA user_version = $version');
     });
+  }
+
+  void _createToday() {
+    handle.execute('''
+CREATE TABLE today_items (
+ id TEXT PRIMARY KEY NOT NULL CHECK(
+   id GLOB '????????-????-????-????-????????????' AND
+   length(replace(id,'-',''))=32 AND lower(replace(id,'-','')) NOT GLOB '*[^0-9a-f]*'
+ ),
+ plan_date TEXT NOT NULL CHECK(
+   plan_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND
+   plan_date >= '1900-01-01' AND date(plan_date,'+0 days') IS plan_date
+ ),
+ todo_task_id TEXT REFERENCES todo_tasks(id),
+ text TEXT,
+ position INTEGER NOT NULL CHECK(typeof(position)='integer' AND position>=0),
+ start_minute INTEGER, end_minute INTEGER,
+ colour TEXT NOT NULL DEFAULT 'black' CHECK(colour IN ('blue','orange','green','red','black','yellow')),
+ completed_at TEXT CHECK(completed_at IS NULL OR julianday(completed_at) IS NOT NULL),
+ removed_at TEXT CHECK(removed_at IS NULL OR julianday(removed_at) IS NOT NULL),
+ created_at TEXT NOT NULL CHECK(julianday(created_at) IS NOT NULL),
+ updated_at TEXT NOT NULL CHECK(julianday(updated_at) IS NOT NULL),
+ CHECK((todo_task_id IS NULL AND text IS NOT NULL AND length(text)>0
+        AND text=trim(text,char(9,10,11,12,13,32)))
+    OR (todo_task_id IS NOT NULL AND text IS NULL AND completed_at IS NULL)),
+ CHECK((start_minute IS NULL AND end_minute IS NULL)
+    OR (typeof(start_minute)='integer' AND typeof(end_minute)='integer'
+        AND 0<=start_minute AND start_minute<end_minute AND end_minute<=1440)),
+ UNIQUE(plan_date,todo_task_id)
+);
+CREATE INDEX today_items_order ON today_items(plan_date,position,id) WHERE removed_at IS NULL;
+CREATE INDEX today_items_source ON today_items(todo_task_id);
+CREATE TRIGGER today_items_identity BEFORE UPDATE ON today_items
+WHEN NEW.plan_date<>OLD.plan_date OR NEW.todo_task_id IS NOT OLD.todo_task_id
+  OR (OLD.todo_task_id IS NULL AND OLD.removed_at IS NOT NULL AND NEW.removed_at IS NULL)
+BEGIN SELECT RAISE(ABORT,'Invalid Today identity or restoration'); END;
+''');
+    for (final event in ['INSERT', 'UPDATE']) {
+      handle.execute('''
+CREATE TRIGGER sync_today_items_${event.toLowerCase()} AFTER $event ON today_items
+WHEN (SELECT value FROM sync_meta WHERE key='applying')='0'
+BEGIN
+ UPDATE sync_meta SET value=CAST(value AS INTEGER)+1 WHERE key='clock';
+ INSERT INTO sync_records (table_name,record_id,version,writer,dirty,history)
+ VALUES ('today_items',NEW.id,(SELECT CAST(value AS INTEGER) FROM sync_meta WHERE key='clock'),(SELECT value FROM sync_meta WHERE key='device'),1,
+ json_object((SELECT value FROM sync_meta WHERE key='device'),(SELECT CAST(value AS INTEGER) FROM sync_meta WHERE key='clock')))
+ ON CONFLICT(table_name,record_id) DO UPDATE SET
+ history=json_set(json_set(sync_records.history,'\$.'||json_quote(sync_records.writer),sync_records.version),'\$.'||json_quote(excluded.writer),excluded.version),
+ version=excluded.version,writer=excluded.writer,dirty=1;
+ UPDATE sync_meta SET value='0' WHERE key='pristine_seed';
+END;
+''');
+    }
   }
 
   void _rebuildPlanningTable(String table, String columns) {

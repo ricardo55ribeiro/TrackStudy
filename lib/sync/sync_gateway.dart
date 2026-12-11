@@ -9,6 +9,7 @@ const syncTables = [
   'academic_events',
   'todo_topics',
   'todo_tasks',
+  'today_items',
 ];
 typedef SyncRow = Map<String, dynamic>;
 

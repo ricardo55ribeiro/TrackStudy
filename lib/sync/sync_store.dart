@@ -4,6 +4,7 @@ import '../data/category_lifecycle.dart';
 import '../domain/models.dart';
 import '../domain/week.dart';
 import '../domain/planning.dart';
+import '../domain/today.dart';
 import 'sync_gateway.dart';
 import 'sync_history.dart';
 
@@ -167,6 +168,7 @@ class SyncStore {
     bool bootstrap = false,
     void Function()? guard,
     bool markInitialSync = false,
+    bool fullPull = false,
   }) {
     database.transaction(() {
       guard?.call();
@@ -184,6 +186,7 @@ class SyncStore {
           'academic_events',
           'todo_topics',
           'todo_tasks',
+          'today_items',
         ]) {
           if (database.handle
               .select('SELECT id FROM $table LIMIT 1')
@@ -195,14 +198,39 @@ class SyncStore {
           'DELETE FROM weekly_goals; DELETE FROM category_states; DELETE FROM categories; DELETE FROM sync_records;',
         );
       }
+      final restoreOmissions = <String>[];
+      final replaceToday = fullPull && meta('today_restore_pending') == '1';
       for (final table in syncTables) {
         for (final row in remote[table] ?? <SyncRow>[]) {
+          if (replaceToday &&
+              table == 'today_items' &&
+              row['removed_at'] == null &&
+              database.handle
+                  .select(
+                    '''
+SELECT id FROM today_items WHERE id=? OR (plan_date=? AND todo_task_id=?)
+''',
+                    [row['id'], row['plan_date'], row['todo_task_id']],
+                  )
+                  .isEmpty) {
+            restoreOmissions.add(row['id'] as String);
+          }
           _applyRow(table, row, account);
         }
       }
       normalizeCategoryStatuses(database.handle);
       setMeta('pristine_seed', '0');
       setMeta('applying', '0');
+      if (replaceToday) {
+        final stamp = DateTime.now().toUtc().toIso8601String();
+        for (final id in restoreOmissions) {
+          database.handle.execute(
+            'UPDATE today_items SET removed_at=?,updated_at=? WHERE id=?',
+            [stamp, stamp, id],
+          );
+        }
+        setMeta('today_restore_pending', '0');
+      }
       // Include children created offline after another device deleted the topic
       database.handle.execute('''
 UPDATE todo_tasks SET
@@ -222,6 +250,20 @@ WHERE deleted_at IS NULL AND topic_id IN (SELECT id FROM todo_topics WHERE delet
     if (remote['user_id'] != account) {
       throw StateError('Cloud record has unexpected ownership');
     }
+    if (table == 'today_items') {
+      const fields = [
+        'todo_task_id',
+        'text',
+        'start_minute',
+        'end_minute',
+        'completed_at',
+        'removed_at',
+      ];
+      if (!fields.every(remote.containsKey)) {
+        throw const FormatException('Incomplete cloud Today record.');
+      }
+      TodayItem.fromMap(remote).validate();
+    }
     final version = remote['sync_version'] as int;
     final remoteHistory = historyOf(remote);
     var mergedHistory = remoteHistory;
@@ -237,12 +279,19 @@ WHERE deleted_at IS NULL AND topic_id IN (SELECT id FROM todo_topics WHERE delet
     final id = remote['id'] as String;
     // Reconcile concurrent creations of the same natural-key snapshot/review.
     // Ledger entry UUIDs are never changed or duplicated.
-    if (table == 'weekly_goals' ||
-        table == 'category_states' ||
-        table == 'reviews') {
+    final naturalKey = switch (table) {
+      'weekly_goals' || 'category_states' => ['week_start', 'category_id'],
+      'reviews' => ['week_start'],
+      'today_items' when remote['todo_task_id'] != null => [
+        'plan_date',
+        'todo_task_id',
+      ],
+      _ => <String>[],
+    };
+    if (naturalKey.isNotEmpty) {
       final matches = database.handle.select(
-        'SELECT id FROM $table WHERE week_start=?${table != 'reviews' ? ' AND category_id=?' : ''}',
-        [remote['week_start'], if (table != 'reviews') remote['category_id']],
+        'SELECT id FROM $table WHERE ${naturalKey.map((key) => '$key=?').join(' AND ')}',
+        [for (final key in naturalKey) remote[key]],
       );
       if (matches.isNotEmpty && matches.first['id'] != id) {
         final oldId = matches.first['id'] as String;
@@ -290,6 +339,19 @@ WHERE deleted_at IS NULL AND topic_id IN (SELECT id FROM todo_topics WHERE delet
       if (table == 'category_states' &&
           local['is_baseline'] != remote['is_baseline']) {
         order = remote['is_baseline'] == false ? 1 : -1;
+      }
+      if (table == 'today_items') {
+        if (remote['plan_date'] != local['plan_date'] ||
+            remote['todo_task_id'] != local['todo_task_id']) {
+          throw const FormatException('Cloud Today identity changed.');
+        }
+        final removal = todayRemovalWinner(
+          remote,
+          local,
+          remoteHistory,
+          localHistory,
+        );
+        if (removal != null) order = removal ? 1 : -1;
       }
       if (order < 0) {
         if (divergent) _saveConflict(table, remote);
@@ -361,6 +423,7 @@ WHERE deleted_at IS NULL AND topic_id IN (SELECT id FROM todo_topics WHERE delet
       'deleted_at',
       'answered_at',
       'completed_at',
+      'removed_at',
       'changed_at',
     ]) {
       if (data[field] != null) {

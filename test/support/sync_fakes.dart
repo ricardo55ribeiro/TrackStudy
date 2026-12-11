@@ -15,6 +15,7 @@ SyncRow clone(SyncRow row) => jsonDecode(jsonEncode(row)) as SyncRow;
 class FakeCloud implements SyncGateway {
   final tables = {for (final table in syncTables) table: <String, SyncRow>{}};
   bool offline = false;
+  bool missingToday = false;
   String? loseResponseFor;
   void Function(String, SyncRow)? duringUpload;
   Future<void> Function()? duringPull;
@@ -27,10 +28,11 @@ class FakeCloud implements SyncGateway {
     await duringPull?.call();
     return {
       for (final table in syncTables)
-        table: tables[table]!.values
-            .where((r) => r['user_id'] == accountId)
-            .map(clone)
-            .toList(),
+        if (!missingToday || table != 'today_items')
+          table: tables[table]!.values
+              .where((r) => r['user_id'] == accountId)
+              .map(clone)
+              .toList(),
     };
   }
 
@@ -43,6 +45,21 @@ class FakeCloud implements SyncGateway {
       final parent = tables['todo_topics']![incoming['topic_id']];
       if (parent == null) throw StateError('Missing topic');
       incoming['deleted_at'] ??= parent['deleted_at'];
+    }
+    if (table == 'today_items' && incoming['todo_task_id'] != null) {
+      final source = tables['todo_tasks']![incoming['todo_task_id']];
+      if (source?['user_id'] != account) {
+        throw StateError('Missing source task');
+      }
+      final canonical = tables[table]!.values
+          .where(
+            (r) =>
+                r['user_id'] == account &&
+                r['plan_date'] == row['plan_date'] &&
+                r['todo_task_id'] == row['todo_task_id'],
+          )
+          .firstOrNull;
+      if (canonical != null) incoming['id'] = canonical['id'];
     }
     if (table == 'weekly_goals' ||
         table == 'category_states' ||
@@ -82,6 +99,9 @@ class FakeCloud implements SyncGateway {
         table == 'category_states' &&
         incoming['is_baseline'] != existing['is_baseline']) {
       winner = incoming['is_baseline'] == false;
+    }
+    if (existing != null && table == 'today_items') {
+      winner = todayRemovalWinner(incoming, existing, ih, eh) ?? winner;
     }
     if (existing != null &&
         !incomingCovers &&

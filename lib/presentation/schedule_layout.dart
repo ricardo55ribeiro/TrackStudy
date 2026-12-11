@@ -2,6 +2,9 @@ import 'dart:math' as math;
 import 'dart:ui';
 
 import '../domain/planning.dart';
+import '../domain/repository.dart';
+import '../domain/today.dart';
+import '../domain/week.dart';
 
 const weekdays = [
   'Monday',
@@ -15,6 +18,33 @@ const weekdays = [
 
 const scheduleMinuteHeight = 1.4;
 const scheduleBlockRadius = Radius.circular(7);
+
+DateTime scheduleDate(Week week, int weekday) {
+  final monday = week.start;
+  return DateTime(monday.year, monday.month, monday.day + weekday - 1);
+}
+
+class TodayScheduleBlock extends ScheduleBlock {
+  final TodayTask task;
+  TodayScheduleBlock(this.task, int weekday)
+    : super(
+        id: 'today:${task.item.id}',
+        title: task.title,
+        weekday: weekday,
+        startMinute: task.item.startMinute!,
+        endMinute: task.item.endMinute!,
+        colour: task.item.colour,
+      );
+}
+
+List<ScheduleBlock> scheduleForDate(
+  StudyRepository repository,
+  DateTime date,
+) => [
+  ...repository.schedule(date.weekday),
+  for (final task in repository.todayTasks(LocalDate.key(date)))
+    if (task.item.startMinute != null) TodayScheduleBlock(task, date.weekday),
+];
 
 typedef ScheduleRange = ({int start, int end});
 

@@ -59,6 +59,7 @@ Future<void> exerciseTabReordering(
     StudyTab.month,
     StudyTab.week,
     StudyTab.todo,
+    StudyTab.today,
     StudyTab.journal,
     StudyTab.review,
     StudyTab.schedule,
@@ -79,7 +80,7 @@ Future<void> exerciseTabReordering(
   await progressDrag.up();
   await tester.pumpAndSettle();
   expect(c.tabOrder.last, StudyTab.week);
-  c.reorderTab(5, 1);
+  c.reorderTab(6, 1);
   await tester.pumpAndSettle();
   await tester.pageBack();
   await tester.pumpAndSettle();

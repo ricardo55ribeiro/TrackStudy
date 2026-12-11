@@ -2,8 +2,10 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart' show DateFormat;
 
 import '../domain/planning.dart';
+import '../domain/week.dart';
 import 'planning_colours.dart';
 import 'schedule_layout.dart';
 
@@ -177,6 +179,18 @@ Future<Uint8List> renderSchedulePng({
   final recorder = ui.PictureRecorder();
   final canvas = Canvas(recorder, frame);
   final paint = Paint();
+  final datedBlock = options.days
+      .expand((day) => blocksByDay[day] ?? const <ScheduleBlock>[])
+      .whereType<TodayScheduleBlock>()
+      .where(
+        (block) =>
+            block.endMinute > options.startHour * 60 &&
+            block.startMinute < options.endHour * 60,
+      )
+      .firstOrNull;
+  final week = datedBlock == null
+      ? null
+      : Week.containing(LocalDate.parse(datedBlock.task.item.planDate));
 
   canvas.drawRect(frame, paint..color = background);
   canvas.save();
@@ -211,11 +225,21 @@ Future<Uint8List> renderSchedulePng({
     _paintText(
       canvas,
       weekdays[day - 1].toUpperCase(),
-      Offset(left, 15),
+      Offset(left, week == null ? 15 : 6),
       dayWidth,
       TextStyle(color: label, fontSize: 16, fontWeight: FontWeight.w700),
       align: TextAlign.center,
     );
+    if (week != null) {
+      _paintText(
+        canvas,
+        DateFormat('d MMM yyyy', 'en_US').format(scheduleDate(week, day)),
+        Offset(left, 27),
+        dayWidth,
+        TextStyle(color: label, fontSize: 12),
+        align: TextAlign.center,
+      );
+    }
     final visible = Rect.fromLTRB(left, header, left + dayWidth, end);
     for (final placement in layoutSchedule(blocksByDay[day] ?? const [])) {
       final bounds = scheduleBlockBounds(

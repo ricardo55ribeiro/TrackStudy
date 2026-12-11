@@ -37,6 +37,8 @@ class SupabaseSyncGateway implements SyncGateway, ConflictArchiveGateway {
               'academic_events' => '*,sync_history,colour',
               'category_states' =>
                 '*,sync_history,included,is_baseline,changed_at',
+              'today_items' =>
+                '*,sync_history,plan_date,todo_task_id,text,position,start_minute,end_minute,colour,completed_at,removed_at',
               _ => '*,sync_history',
             })
             .eq('user_id', accountId)
