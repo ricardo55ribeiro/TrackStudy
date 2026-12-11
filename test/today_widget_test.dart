@@ -13,6 +13,8 @@ import 'support/navigation.dart';
 
 Finder key(String name) => find.byKey(ValueKey(name));
 Finder field(String label) => find.widgetWithText(TextField, label);
+Finder get addToToday => find.byTooltip('Add to Today');
+Finder get addSelection => find.widgetWithText(FilledButton, 'Add');
 
 Future<void> tap(WidgetTester tester, Finder finder) async {
   await tester.tap(finder);
@@ -52,8 +54,23 @@ Future<void> exerciseToday(
   final source = repository.addTodoTask(topic, 'Read research paper');
   final date = study.todayDate;
   await selectTab(tester, StudyTab.today);
-  expect(find.text('Add tasks for today using +'), findsOneWidget);
-  await tap(tester, find.byTooltip('Add to Today'));
+  final screen = find.byType(TodayScreen);
+  expect(
+    find.descendant(of: screen, matching: find.text('Today')),
+    findsOneWidget,
+  );
+  expect(key('today-reset'), findsOneWidget);
+  expect(find.text('Add tasks for today using +'), findsNothing);
+  expect(
+    find.descendant(of: screen, matching: find.byType(ListView)),
+    findsNothing,
+  );
+  expect(find.text('+'), findsOneWidget);
+  await capture?.call('empty');
+  await tap(tester, addToToday);
+  expect(find.text('Add from To-Do List'), findsNothing);
+  expect(field('Search tasks'), findsNothing);
+  await capture?.call('add-dialog');
   await tap(tester, key('today-select-$source'));
   await tap(tester, find.widgetWithText(FilledButton, 'Add'));
   final linked = repository.todayTasks(date).single.item.id;
@@ -192,7 +209,7 @@ void main() {
     final study = StudyController(repo, clock: () => now, watchClock: false);
     await launch(tester, study);
     await selectTab(tester, StudyTab.today);
-    await tap(tester, find.byTooltip('Add to Today'));
+    await tap(tester, addToToday);
     await tap(tester, find.text('New task for today only'));
     await tester.enterText(field('Task name'), 'Stale draft');
     now = DateTime(2026, 12, 11);
@@ -204,6 +221,320 @@ void main() {
     expect(repo.todayTasks('2026-12-10'), isEmpty);
     expect(repo.todayTasks('2026-12-11'), isEmpty);
   });
+
+  testWidgets('day navigation crosses years, follows midnight and resets', (
+    tester,
+  ) async {
+    var now = DateTime(2026, 12, 31, 23, 59);
+    final repo = LocalStudyRepository(
+      StudyDatabase(sqlite3.openInMemory()),
+      clock: () => now,
+    );
+    addTearDown(repo.close);
+    final study = StudyController(repo, clock: () => now, watchClock: false);
+    repo.addTodayTask('2026-12-31', 'December plan');
+    await launch(tester, study);
+    await selectTab(tester, StudyTab.today);
+    String dateLabel() => tester.widget<Text>(key('today-date')).data!;
+
+    expect(dateLabel(), 'Thursday, 31 December');
+    expect(find.text('December plan'), findsOneWidget);
+    await tap(tester, find.byTooltip('Next day'));
+    expect(dateLabel(), 'Friday, 1 January 2027');
+    expect(find.text('December plan'), findsNothing);
+    await tap(tester, find.byTooltip('Previous day'));
+    expect(dateLabel(), 'Thursday, 31 December');
+    await tap(tester, key('today-reset'));
+    now = DateTime(2027, 1, 1);
+    study.checkClock();
+    await tester.pumpAndSettle();
+    expect(dateLabel(), 'Friday, 1 January');
+    expect(find.text('December plan'), findsNothing);
+
+    await tap(tester, find.byTooltip('Previous day'));
+    expect(dateLabel(), 'Thursday, 31 December 2026');
+    now = DateTime(2027, 1, 2);
+    study.checkClock();
+    await tester.pumpAndSettle();
+    expect(dateLabel(), 'Thursday, 31 December 2026');
+    expect(find.text('December plan'), findsOneWidget);
+    await tap(tester, key('today-reset'));
+    expect(dateLabel(), 'Saturday, 2 January');
+    now = DateTime(2027, 1, 3);
+    study.checkClock();
+    await tester.pumpAndSettle();
+    expect(dateLabel(), 'Sunday, 3 January');
+
+    await tap(tester, find.byTooltip('Next day'));
+    await selectTab(tester, StudyTab.todo);
+    await selectTab(tester, StudyTab.today);
+    expect(dateLabel(), 'Sunday, 3 January');
+    expect(repo.todayTasks('2026-12-31').single.title, 'December plan');
+    for (final day in [1, 2, 3, 4]) {
+      expect(repo.todayTasks('2027-01-0$day'), isEmpty);
+    }
+  });
+
+  for (final (date, disabled) in [
+    (DateTime(1900), 'Previous day'),
+    (DateTime(9999, 12, 31), 'Next day'),
+  ]) {
+    testWidgets('Today stops at the supported calendar edge $date', (
+      tester,
+    ) async {
+      final repo = LocalStudyRepository(
+        StudyDatabase(sqlite3.openInMemory()),
+        clock: () => date,
+      );
+      addTearDown(repo.close);
+      final study = StudyController(repo, clock: () => date, watchClock: false);
+      await launch(tester, study);
+      await selectTab(tester, StudyTab.today);
+      expect(
+        tester
+            .widget<IconButton>(
+              find.byWidgetPredicate(
+                (widget) => widget is IconButton && widget.tooltip == disabled,
+              ),
+            )
+            .onPressed,
+        isNull,
+      );
+    });
+  }
+
+  testWidgets(
+    'past and future plans use their own dates and shared completion',
+    (tester) async {
+      var now = DateTime(2027, 1, 3, 9);
+      const past = '2027-01-02';
+      const future = '2027-01-04';
+      final repo = LocalStudyRepository(
+        StudyDatabase(sqlite3.openInMemory()),
+        clock: () => now,
+      );
+      addTearDown(repo.close);
+      final study = StudyController(repo, clock: () => now, watchClock: false);
+      final topic = repo.addTodoTopic('Research');
+      final source = repo.addTodoTask(topic, 'Shared reading');
+      await launch(tester, study);
+      await selectTab(tester, StudyTab.today);
+
+      for (final (date, arrow, label, title) in [
+        (past, 'Previous day', 'Saturday, 2 January', 'Past draft'),
+        (future, 'Next day', 'Monday, 4 January', 'Future draft'),
+      ]) {
+        await tap(tester, key('today-reset'));
+        await tap(tester, find.byTooltip(arrow));
+        expect(find.text(label), findsOneWidget);
+        expect(find.text('Shared reading'), findsNothing);
+        await tap(tester, addToToday);
+        expect(find.text(label), findsWidgets);
+        await tap(tester, key('today-select-$source'));
+        await tap(tester, addSelection);
+        await tap(tester, addToToday);
+        expect(key('today-select-$source'), findsNothing);
+        await tap(tester, find.text('New task for today only'));
+        await enter(tester, 'Task name', title);
+        await tap(tester, addSelection);
+
+        final standalone = repo.todayTasks(date).last.item.id;
+        final check = key('today-check-$standalone');
+        await tap(tester, check);
+        expect(repo.todayTasks(date).last.completed, isTrue);
+        expect(repo.todoTask(source)!.completed, isFalse);
+        await tap(tester, check);
+        expect(repo.todayTasks(date).last.completed, isFalse);
+        await tap(tester, find.text(title));
+        await tap(tester, find.text('Remove from Today'));
+        expect(repo.todayTasks(date).single.item.todoTaskId, source);
+
+        await tap(tester, find.text('Shared reading'));
+        await enter(tester, 'Start time', '09:00');
+        await enter(tester, 'End time', '10:00');
+        await tap(tester, key('today-colour-green'));
+        await tap(tester, find.text('Save time'));
+        final item = repo.todayTasks(date).single.item;
+        expect(
+          (item.startMinute, item.endMinute, item.colour),
+          (540, 600, ScheduleColour.green),
+        );
+      }
+      expect(repo.todayTasks(study.todayDate), isEmpty);
+      final futureId = repo.todayTasks(future).single.item.id;
+      final pastId = repo.todayTasks(past).single.item.id;
+      await tap(tester, key('today-check-$futureId'));
+      expect(study.isInCompletionGrace(repo.todoTask(source)!), isTrue);
+      expect(repo.todayTasks(past).single.completed, isTrue);
+      expect(repo.todayTasks(future).single.completed, isTrue);
+      await tap(tester, key('today-reset'));
+      await tap(tester, find.byTooltip('Previous day'));
+      await tap(tester, key('today-check-$pastId'));
+      expect(repo.todayTasks(future).single.completed, isFalse);
+
+      final pastBlock = key('block-today:$pastId');
+      final futureBlock = key('block-today:$futureId');
+      await selectTab(tester, StudyTab.schedule);
+      expect(pastBlock, findsNothing);
+      await tap(tester, key('weekday-${DateTime.saturday}'));
+      expect(pastBlock, findsOneWidget);
+      expect(futureBlock, findsNothing);
+      await tester.ensureVisible(pastBlock);
+      await tap(tester, pastBlock);
+      expect(find.text('Saturday, 2 January'), findsWidgets);
+      await enter(tester, 'Start time', '09:30');
+      await tap(tester, key('today-colour-yellow'));
+      await tap(tester, find.text('Save time'));
+      expect(repo.todayTasks(past).single.item.startMinute, 570);
+      expect(repo.todayTasks(past).single.item.colour, ScheduleColour.yellow);
+      expect(repo.todayTasks(future).single.item.startMinute, 540);
+
+      now = DateTime(2027, 1, 4, 9);
+      study.checkClock();
+      await tester.pump(const Duration(seconds: 1));
+      await tap(tester, key('weekday-${DateTime.monday}'));
+      expect(futureBlock, findsOneWidget);
+      await tap(tester, key('weekday-${DateTime.saturday}'));
+      expect(pastBlock, findsNothing);
+      now = DateTime(2027, 1, 11, 9);
+      study.checkClock();
+      await tester.pump(const Duration(seconds: 1));
+      await tap(tester, key('weekday-${DateTime.monday}'));
+      expect(futureBlock, findsNothing);
+      await selectTab(tester, StudyTab.today);
+      for (var day = 0; day < 7; day++) {
+        await tap(tester, find.byTooltip('Previous day'));
+      }
+      expect(find.text('Monday, 4 January'), findsOneWidget);
+      await tap(tester, find.text('Shared reading'));
+      await tap(tester, find.text('Clear time'));
+      expect(repo.todayTasks(future).single.item.startMinute, isNull);
+      expect(repo.todayTasks(past).single.item.startMinute, 570);
+      expect(repo.schedule(DateTime.monday), isEmpty);
+      expect(repo.schedule(DateTime.saturday), isEmpty);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets('a browsed date keeps add and edit targets fixed at midnight', (
+    tester,
+  ) async {
+    var now = DateTime(2026, 12, 10, 23, 59);
+    const planDate = '2026-12-09';
+    final repo = LocalStudyRepository(
+      StudyDatabase(sqlite3.openInMemory()),
+      clock: () => now,
+    );
+    addTearDown(repo.close);
+    final study = StudyController(repo, clock: () => now, watchClock: false);
+    final topic = repo.addTodoTopic('Research');
+    final source = repo.addTodoTask(topic, 'Add after midnight');
+    repo.addTodayTask(planDate, 'Existing plan');
+    await launch(tester, study);
+    await selectTab(tester, StudyTab.today);
+    await tap(tester, find.byTooltip('Previous day'));
+    await tap(tester, addToToday);
+    await tap(tester, key('today-select-$source'));
+    now = DateTime(2026, 12, 11);
+    await tap(tester, addSelection);
+    expect(find.text('The date changed. Reopen this dialog.'), findsWidgets);
+    await tap(tester, find.text('Cancel'));
+    expect(
+      tester.widget<Text>(key('today-date')).data,
+      'Wednesday, 9 December',
+    );
+    expect(repo.todayTasks(planDate).single.title, 'Existing plan');
+
+    await tap(tester, find.text('Existing plan'));
+    await enter(tester, 'Start time', '09:00');
+    await enter(tester, 'End time', '10:00');
+    now = DateTime(2026, 12, 12);
+    await tap(tester, find.text('Save time'));
+    expect(find.text('The date changed. Reopen this dialog.'), findsWidgets);
+    expect(
+      tester
+          .widget<TextButton>(
+            find.widgetWithText(TextButton, 'Remove from Today'),
+          )
+          .onPressed,
+      isNull,
+    );
+    await tap(tester, find.text('Cancel'));
+    expect(repo.todayTasks(planDate).single.item.startMinute, isNull);
+    expect(repo.todayTasks('2026-12-11'), isEmpty);
+    expect(repo.todayTasks('2026-12-12'), isEmpty);
+    await tap(tester, addToToday);
+    await tap(tester, key('today-select-$source'));
+    await tap(tester, addSelection);
+    expect(repo.todayTasks(planDate).last.item.todoTaskId, source);
+    expect(repo.todayTasks('2026-12-12'), isEmpty);
+  });
+
+  testWidgets(
+    'the narrow Add dialog scrolls all eligible tasks without search',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 620);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final now = DateTime(2027, 1, 1);
+      final repo = LocalStudyRepository(
+        StudyDatabase(sqlite3.openInMemory()),
+        clock: () => now,
+      );
+      addTearDown(repo.close);
+      final study = StudyController(repo, clock: () => now, watchClock: false);
+      final firstTopic = repo.addTodoTopic('Research');
+      final secondTopic = repo.addTodoTopic('Personal');
+      final first = repo.addTodoTask(firstTopic, 'Read');
+      final duplicate = repo.addTodoTask(secondTopic, 'Read');
+      for (var i = 0; i < 50; i++) {
+        repo.addTodoTask(secondTopic, 'Task ${i + 1}');
+      }
+      final last = repo.todoTasks(secondTopic).last.id;
+      await launch(tester, study);
+      await selectTab(tester, StudyTab.today);
+      await tap(tester, find.byTooltip('Previous day'));
+      expect(find.text('Thursday, 31 December 2026'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tap(tester, addToToday);
+      expect(find.text('Add from To-Do List'), findsNothing);
+      expect(field('Search tasks'), findsNothing);
+      expect(
+        find.descendant(
+          of: key('today-select-$first'),
+          matching: find.text('Research'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: key('today-select-$duplicate'),
+          matching: find.text('Personal'),
+        ),
+        findsOneWidget,
+      );
+      await tap(tester, key('today-select-$first'));
+      final dialog = find.byType(AlertDialog);
+      await tester.scrollUntilVisible(
+        key('today-select-$last'),
+        240,
+        scrollable: find.descendant(
+          of: dialog,
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tap(tester, key('today-select-$last'));
+      await tap(tester, addSelection);
+      expect(
+        repo.todayTasks('2026-12-31').map((task) => task.item.todoTaskId),
+        [first, last],
+      );
+      expect(repo.todayTasks(study.todayDate), isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
 
   testWidgets('a changed remote completion invalidates presentation grace', (
     tester,

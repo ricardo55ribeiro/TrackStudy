@@ -9,51 +9,113 @@ import '../domain/todo.dart';
 import 'common.dart';
 import 'planning_colours.dart';
 
-class TodayScreen extends ConsumerWidget {
-  final bool showHeading;
-  const TodayScreen({super.key, this.showHeading = true});
+const _actionText = TextStyle(fontWeight: FontWeight.bold);
+
+String _dateLabel(DateTime date, String today) => DateFormat(
+  date.year == LocalDate.parse(today).year ? 'EEEE, d MMMM' : 'EEEE, d MMMM y',
+  'en_US',
+).format(date);
+
+class TodayScreen extends ConsumerStatefulWidget {
+  const TodayScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<TodayScreen> createState() => _TodayScreenState();
+}
+
+class _TodayScreenState extends ConsumerState<TodayScreen> {
+  DateTime? browsedDate;
+
+  void move(DateTime date, int days, String actualDate) {
+    final next = DateTime(date.year, date.month, date.day + days);
+    setState(
+      () => browsedDate = LocalDate.key(next) == actualDate ? null : next,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final study = ref.watch(studyProvider);
-    final date = study.todayDate;
+    final actualDate = study.todayDate;
+    final selected = browsedDate ?? LocalDate.parse(actualDate);
+    final date = LocalDate.key(selected);
     final tasks = study.repository.todayTasks(date);
     final theme = Theme.of(context);
     return Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: pageInset(context, desktop: 28),
+      padding: EdgeInsets.fromLTRB(
+        pageInset(context, desktop: 28),
+        4,
+        pageInset(context, desktop: 28),
+        0,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (showHeading) Text('Today', style: theme.textTheme.headlineSmall),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Tooltip(
+              message: 'Add to Today',
+              child: TextButton(
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (_) =>
+                      _AddTodayDialog(planDate: date, expectedDate: actualDate),
+                ),
+                child: Text('+', style: _actionText.copyWith(fontSize: 22)),
+              ),
+            ),
+          ),
           Row(
             children: [
               Expanded(
-                child: Text(
-                  DateFormat(
-                    'EEEE, d MMMM',
-                    'en_US',
-                  ).format(LocalDate.parse(date)),
-                  style: theme.textTheme.titleMedium,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: 'Previous day',
+                        onPressed: date == '1900-01-01'
+                            ? null
+                            : () => move(selected, -1, actualDate),
+                        icon: const Icon(Icons.chevron_left),
+                      ),
+                      Flexible(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              _dateLabel(selected, actualDate),
+                              key: const ValueKey('today-date'),
+                              maxLines: 1,
+                              style: theme.textTheme.titleMedium,
+                            ),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Next day',
+                        onPressed: date == '9999-12-31'
+                            ? null
+                            : () => move(selected, 1, actualDate),
+                        icon: const Icon(Icons.chevron_right),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              IconButton(
-                tooltip: 'Add to Today',
-                icon: const Icon(Icons.add),
-                onPressed: () => showDialog<void>(
-                  context: context,
-                  builder: (_) => _AddTodayDialog(date: date),
-                ),
+              TextButton(
+                key: const ValueKey('today-reset'),
+                onPressed: () {
+                  study.checkClock();
+                  setState(() => browsedDate = null);
+                },
+                child: const Text('Today', style: _actionText),
               ),
             ],
           ),
-          if (tasks.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 12),
-              child: Text('Add tasks for today using +'),
-            )
-          else
+          if (tasks.isNotEmpty)
             Expanded(
               child: ListView.separated(
                 key: ValueKey(date),
@@ -64,10 +126,16 @@ class TodayScreen extends ConsumerWidget {
                   return _TodayRow(
                     key: ValueKey(task.item.id),
                     task: task,
-                    onCompleted: (checked) =>
-                        study.setTodayCompleted(task, checked),
-                    onEdit: () =>
-                        openTodayEditor(context, task, expectedDate: date),
+                    onCompleted: (checked) => study.setTodayCompleted(
+                      task,
+                      checked,
+                      expectedDate: actualDate,
+                    ),
+                    onEdit: () => openTodayEditor(
+                      context,
+                      task,
+                      expectedDate: actualDate,
+                    ),
                   );
                 },
               ),
@@ -157,8 +225,9 @@ class _TodayRow extends StatelessWidget {
 }
 
 class _AddTodayDialog extends ConsumerStatefulWidget {
-  final String date;
-  const _AddTodayDialog({required this.date});
+  final String planDate;
+  final String expectedDate;
+  const _AddTodayDialog({required this.planDate, required this.expectedDate});
 
   @override
   ConsumerState<_AddTodayDialog> createState() => _AddTodayDialogState();
@@ -168,7 +237,6 @@ class _AddTodayDialogState extends ConsumerState<_AddTodayDialog> {
   final selected = <String>{};
   final title = TextEditingController();
   bool standalone = false;
-  String query = '';
   String? error;
 
   @override
@@ -181,7 +249,7 @@ class _AddTodayDialogState extends ConsumerState<_AddTodayDialog> {
     final study = ref.read(studyProvider);
     String? newTitle;
     try {
-      study.requireCurrentDate(widget.date);
+      study.requireCurrentDate(widget.expectedDate);
       if (standalone) newTitle = todoText(title.text);
     } on FormatException catch (failure) {
       setState(() => error = failure.message);
@@ -189,8 +257,8 @@ class _AddTodayDialogState extends ConsumerState<_AddTodayDialog> {
     }
     if (study.perform(() {
       if (newTitle != null) {
-        study.repository.addTodayTask(widget.date, newTitle);
-      } else if (study.repository.addTodayFromTodo(widget.date, selected) ==
+        study.repository.addTodayTask(widget.planDate, newTitle);
+      } else if (study.repository.addTodayFromTodo(widget.planDate, selected) ==
           0) {
         throw const FormatException(
           'The selected tasks are no longer available.',
@@ -210,7 +278,7 @@ class _AddTodayDialogState extends ConsumerState<_AddTodayDialog> {
     final linked = standalone
         ? const <String?>{}
         : repository
-              .todayTasks(widget.date)
+              .todayTasks(widget.planDate)
               .map((t) => t.item.todoTaskId)
               .toSet();
     final eligible = [
@@ -224,7 +292,7 @@ class _AddTodayDialogState extends ConsumerState<_AddTodayDialog> {
     for (final entry in eligible) {
       counts.update(entry.task.text, (n) => n + 1, ifAbsent: () => 1);
     }
-    final stale = widget.date != study.todayDate;
+    final stale = widget.expectedDate != study.todayDate;
     return AlertDialog(
       title: Text(standalone ? 'New task for today only' : 'Add to Today'),
       content: SizedBox(
@@ -232,6 +300,13 @@ class _AddTodayDialogState extends ConsumerState<_AddTodayDialog> {
         child: ListView(
           shrinkWrap: true,
           children: [
+            if (widget.planDate != widget.expectedDate)
+              Text(
+                _dateLabel(
+                  LocalDate.parse(widget.planDate),
+                  widget.expectedDate,
+                ),
+              ),
             if (standalone)
               TextField(
                 controller: title,
@@ -243,7 +318,6 @@ class _AddTodayDialogState extends ConsumerState<_AddTodayDialog> {
                 },
               )
             else ...[
-              const Text('Add from To-Do List'),
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton(
@@ -253,40 +327,35 @@ class _AddTodayDialogState extends ConsumerState<_AddTodayDialog> {
                           standalone = true;
                           error = null;
                         }),
-                  child: const Text('New task for today only'),
+                  child: const Text(
+                    'New task for today only',
+                    style: _actionText,
+                  ),
                 ),
               ),
-              if (eligible.length >= 10)
-                TextField(
-                  decoration: const InputDecoration(labelText: 'Search tasks'),
-                  onChanged: (value) =>
-                      setState(() => query = value.trim().toLowerCase()),
-                ),
               if (eligible.isEmpty)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 12),
                   child: Text('No available tasks.'),
                 ),
               for (final entry in eligible)
-                if (entry.task.text.toLowerCase().contains(query) ||
-                    eligible.length < 10)
-                  CheckboxListTile(
-                    key: ValueKey('today-select-${entry.task.id}'),
-                    contentPadding: EdgeInsets.zero,
-                    controlAffinity: ListTileControlAffinity.leading,
-                    value: selected.contains(entry.task.id),
-                    title: Text(entry.task.text),
-                    subtitle: counts[entry.task.text] == 1
-                        ? null
-                        : Text(entry.topic),
-                    onChanged: (value) => setState(() {
-                      if (value == true) {
-                        selected.add(entry.task.id);
-                      } else {
-                        selected.remove(entry.task.id);
-                      }
-                    }),
-                  ),
+                CheckboxListTile(
+                  key: ValueKey('today-select-${entry.task.id}'),
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: selected.contains(entry.task.id),
+                  title: Text(entry.task.text),
+                  subtitle: counts[entry.task.text] == 1
+                      ? null
+                      : Text(entry.topic),
+                  onChanged: (value) => setState(() {
+                    if (value == true) {
+                      selected.add(entry.task.id);
+                    } else {
+                      selected.remove(entry.task.id);
+                    }
+                  }),
+                ),
             ],
             if (stale || error != null)
               _TodayError(
@@ -409,6 +478,10 @@ class _TodayEditorState extends ConsumerState<_TodayEditor> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (item.planDate != widget.expectedDate)
+              Text(
+                _dateLabel(LocalDate.parse(item.planDate), widget.expectedDate),
+              ),
             if (standalone)
               TextField(
                 controller: title,

@@ -10,11 +10,11 @@ The Today update uses SQLite schema 12 and writes JSON backup format 9. The upgr
 
 ## Today
 
-Use **Today > +** to select incomplete To-Do tasks or create a day-only task. Today preserves the order in which you add tasks. Select a row to set or clear its time, choose a colour or remove it. New items start without a time and use Black when scheduled.
+Use the arrows in **Today** to browse earlier or later dates. Use **+** to select incomplete To-Do tasks or create a day-only task for the displayed date. Each date has its own list in the order you added the tasks. Select a row to set or clear its time, choose a colour or remove it. New items start without a time and use Black when scheduled.
 
 Today stores a local calendar date and up to one wall-clock interval per item. A linked item takes its name and completion from the original To-Do task. Checking a linked item saves the original completion immediately. To-Do List keeps it in the active section for the usual five seconds, even if you switch tabs. Day-only items keep their own text and completion. Removed linked items can be added again with no interval and the default colour.
 
-Daily Schedule shows planned items on their exact dates in the current Monday-to-Sunday week. Its PNG export includes dates in the weekday headings when the selected hours contain a Today interval. Previous plans stay in storage. At midnight Today opens the new date without carrying any tasks forward.
+Daily Schedule shows planned items on their exact dates in the current Monday-to-Sunday week. Its PNG export includes dates in the weekday headings when the selected hours contain a Today interval. The Today tab opens on the current date and follows it at midnight. If you browse to another date, the displayed date stays in place. Select **Today** to return to the current date and resume following it.
 
 Formats 2 through 8 leave existing Today records in place. If restoring To-Do data deletes a source, its linked Today entries become unavailable. Format 9 replaces the Today plan data. It records removals for omitted items, including cloud items first seen on the next full sync. If the restore recovers a permanently deleted source under a new ID, it restores the linked Today entry against that new source. Restoring a permanently removed day-only item from format 9 also uses a new ID. [Sync setup and compatibility](SUPABASE.md#database-setup)
 

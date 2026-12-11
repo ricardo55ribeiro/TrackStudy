@@ -280,7 +280,7 @@ class _StudyShellState extends ConsumerState<StudyShell> {
                                 : const SizedBox(),
                           StudyTab.today =>
                             page == StudyTab.today
-                                ? TodayScreen(showHeading: !android)
+                                ? const TodayScreen()
                                 : const SizedBox(),
                           StudyTab.journal => const JournalScreen(),
                           StudyTab.review => ReviewScreen(

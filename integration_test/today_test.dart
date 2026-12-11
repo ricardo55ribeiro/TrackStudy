@@ -72,6 +72,11 @@ void main() {
         startsWith('Buy groceries'),
       );
       expect(find.textContaining('Buy groceries'), findsOneWidget);
+      await workflow.tap(tester, find.byTooltip('Next day'));
+      expect(find.text('Friday, 11 December'), findsOneWidget);
+      expect(find.textContaining('Buy groceries'), findsNothing);
+      await workflow.tap(tester, workflow.key('today-reset'));
+      expect(find.textContaining('Buy groceries'), findsOneWidget);
       final topic = repo.todoTopics().single;
       expect(repo.todoTasks(topic.id).single.completed, isTrue);
     } finally {

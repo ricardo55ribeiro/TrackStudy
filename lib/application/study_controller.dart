@@ -185,9 +185,13 @@ class StudyController extends ChangeNotifier with WidgetsBindingObserver {
   bool setTodoCompleted(TodoTask task, bool completed) =>
       perform(() => _setTodoCompleted(task, completed));
 
-  bool setTodayCompleted(TodayTask task, bool completed) => perform(() {
+  bool setTodayCompleted(
+    TodayTask task,
+    bool completed, {
+    required String expectedDate,
+  }) => perform(() {
     final item = task.item;
-    requireCurrentDate(item.planDate);
+    requireCurrentDate(expectedDate);
     if (task.source case final source?) {
       if (!repository
           .todayTasks(item.planDate)
