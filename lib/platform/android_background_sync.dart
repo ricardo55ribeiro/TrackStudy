@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'android_widgets.dart';
 import 'dart:io';
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart';
@@ -180,6 +181,7 @@ Future<bool> runAndroidBackgroundSync(
           backup: () => backupBeforeFirstSync(repository),
         );
         await engine.synchronize(account, config.url, allowed);
+        refreshAndroidWidgets();
       });
     } on SyncBusy {
       // The foreground pass already owns the dataset

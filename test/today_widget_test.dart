@@ -63,9 +63,13 @@ Future<void> exerciseToday(
   expect(find.text('Add tasks for today using +'), findsNothing);
   expect(
     find.descendant(of: screen, matching: find.byType(ListView)),
-    findsNothing,
+    findsOneWidget,
   );
   expect(find.text('+'), findsOneWidget);
+  expect(
+    tester.getTopLeft(addToToday).dy,
+    greaterThanOrEqualTo(tester.getBottomLeft(key('today-reset')).dy),
+  );
   await capture?.call('empty');
   await tap(tester, addToToday);
   expect(find.text('Add from To-Do List'), findsNothing);
@@ -74,6 +78,10 @@ Future<void> exerciseToday(
   await tap(tester, key('today-select-$source'));
   await tap(tester, find.widgetWithText(FilledButton, 'Add'));
   final linked = repository.todayTasks(date).single.item.id;
+  expect(
+    tester.getTopLeft(addToToday).dy,
+    greaterThan(tester.getBottomLeft(find.text('Read research paper')).dy),
+  );
   await tap(tester, find.byTooltip('Add to Today'));
   await tap(tester, find.text('New task for today only'));
   const solo =
@@ -488,6 +496,9 @@ void main() {
       final secondTopic = repo.addTodoTopic('Personal');
       final first = repo.addTodoTask(firstTopic, 'Read');
       final duplicate = repo.addTodoTask(secondTopic, 'Read');
+      final emptyTopic = repo.addTodoTopic('Empty topic');
+      final unavailable = repo.addTodoTask(emptyTopic, 'Already completed');
+      repo.completeTodoTask(unavailable);
       for (var i = 0; i < 50; i++) {
         repo.addTodoTask(secondTopic, 'Task ${i + 1}');
       }
@@ -500,22 +511,30 @@ void main() {
       await tap(tester, addToToday);
       expect(find.text('Add from To-Do List'), findsNothing);
       expect(field('Search tasks'), findsNothing);
+      final firstHeading = key('today-topic-$firstTopic');
+      final secondHeading = key('today-topic-$secondTopic');
+      final firstTask = key('today-select-$first');
+      final secondTask = key('today-select-$duplicate');
       expect(
-        find.descendant(
-          of: key('today-select-$first'),
-          matching: find.text('Research'),
-        ),
-        findsOneWidget,
+        tester.getTopLeft(firstHeading).dy,
+        lessThan(tester.getTopLeft(firstTask).dy),
       );
       expect(
-        find.descendant(
-          of: key('today-select-$duplicate'),
-          matching: find.text('Personal'),
-        ),
-        findsOneWidget,
+        tester.getTopLeft(firstTask).dy,
+        lessThan(tester.getTopLeft(secondHeading).dy),
       );
+      expect(
+        tester.getTopLeft(secondHeading).dy,
+        lessThan(tester.getTopLeft(secondTask).dy),
+      );
+      expect(find.text('Read'), findsNWidgets(2));
+      expect(key('today-topic-$emptyTopic'), findsNothing);
       await tap(tester, key('today-select-$first'));
       final dialog = find.byType(AlertDialog);
+      expect(
+        find.descendant(of: dialog, matching: find.byType(Divider)),
+        findsOneWidget,
+      );
       await tester.scrollUntilVisible(
         key('today-select-$last'),
         240,
@@ -531,10 +550,46 @@ void main() {
         [first, last],
       );
       expect(repo.todayTasks(study.todayDate), isEmpty);
+      expect(firstHeading, findsNothing);
+      expect(secondHeading, findsNothing);
       expect(tester.takeException(), isNull);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
+
+  testWidgets('a long Today list scrolls to its only Add button', (
+    tester,
+  ) async {
+    final now = DateTime(2026, 12, 12);
+    final repo = LocalStudyRepository(
+      StudyDatabase(sqlite3.openInMemory()),
+      clock: () => now,
+    );
+    addTearDown(repo.close);
+    final study = StudyController(repo, clock: () => now, watchClock: false);
+    for (var index = 0; index < 60; index++) {
+      repo.addTodayTask(study.todayDate, 'Planned task ${index + 1}');
+    }
+    await launch(tester, study);
+    await selectTab(tester, StudyTab.today);
+    expect(addToToday, findsNothing);
+    await tester.scrollUntilVisible(
+      addToToday,
+      260,
+      scrollable: find.descendant(
+        of: find.byType(TodayScreen),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(addToToday, findsOneWidget);
+    expect(
+      tester.getTopLeft(addToToday).dy,
+      greaterThan(tester.getBottomLeft(find.text('Planned task 60')).dy),
+    );
+    await tap(tester, addToToday);
+    expect(find.text('New task for today only'), findsOneWidget);
+  });
 
   testWidgets('a changed remote completion invalidates presentation grace', (
     tester,

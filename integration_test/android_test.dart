@@ -214,6 +214,7 @@ void main() {
           scrollable: find.byType(Scrollable).last,
           maxScrolls: 40,
         );
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Sign in'));
         await tester.pumpAndSettle();
         await tester.enterText(
@@ -376,7 +377,7 @@ void main() {
         );
         expect(
           phone.preference('tab.order', ''),
-          '["month","week","todo","journal","review","schedule"]',
+          '["month","week","todo","today","journal","review","schedule"]',
         );
         expect(
           phone.academicEvents(DateTime(2026, 10)).single.title,

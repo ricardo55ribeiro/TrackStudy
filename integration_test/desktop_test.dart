@@ -232,7 +232,7 @@ void main() {
       expect(repository.journal('').single.answer, 'Native answer');
       expect(
         repository.preference('tab.order', ''),
-        '["month","week","todo","journal","review","schedule"]',
+        '["month","week","todo","today","journal","review","schedule"]',
       );
       expect(
         repository.academicEvents(DateTime(2026, 10)).single.date,

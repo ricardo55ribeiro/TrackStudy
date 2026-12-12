@@ -2,6 +2,8 @@
 
 TrackStudy is a study and research planner for Windows and Android. Plan your week, track progress against your goals and keep notes on what you learn. It works offline without an account, with optional sync between devices.
 
+On Android, add Daily Schedule or Monthly View to your home screen. Each widget has a **+** button that opens the corresponding TrackStudy editor. [Android widget controls](docs/ANDROID.md#home-screen-widgets)
+
 ![TrackStudy on Windows showing four weekly goals and their progress](docs/screenshots/dashboard-dark.png)
 
 ## What you can do
@@ -33,7 +35,7 @@ GitHub Actions runs the Flutter unit and widget tests, Windows integration tests
 
 ## Get started
 
-The source is at version **1.11.1+18**. The project uses Flutter **3.47.5**.
+The source is at version **1.12.0+19**. The project uses Flutter **3.47.5**.
 
 **Try the Windows build.** Open a successful Windows workflow run and sign in to download the `TrackStudy-windows-x64` artifact if it is still available. Extract the entire portable ZIP and run `trackstudy.exe`. The Releases page is currently empty. [GitHub Actions](https://github.com/ricardo55ribeiro/TrackStudy/actions) · [Windows setup](docs/WINDOWS.md)
 

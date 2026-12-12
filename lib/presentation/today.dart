@@ -51,20 +51,6 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Align(
-            alignment: Alignment.centerRight,
-            child: Tooltip(
-              message: 'Add to Today',
-              child: TextButton(
-                onPressed: () => showDialog<void>(
-                  context: context,
-                  builder: (_) =>
-                      _AddTodayDialog(planDate: date, expectedDate: actualDate),
-                ),
-                child: Text('+', style: _actionText.copyWith(fontSize: 22)),
-              ),
-            ),
-          ),
           Row(
             children: [
               Expanded(
@@ -115,31 +101,62 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
               ),
             ],
           ),
-          if (tasks.isNotEmpty)
-            Expanded(
-              child: ListView.separated(
-                key: ValueKey(date),
-                itemCount: tasks.length,
-                separatorBuilder: (_, _) => const Divider(height: 1),
-                itemBuilder: (context, index) {
-                  final task = tasks[index];
-                  return _TodayRow(
-                    key: ValueKey(task.item.id),
-                    task: task,
-                    onCompleted: (checked) => study.setTodayCompleted(
-                      task,
-                      checked,
-                      expectedDate: actualDate,
-                    ),
-                    onEdit: () => openTodayEditor(
-                      context,
-                      task,
-                      expectedDate: actualDate,
+          Expanded(
+            child: ListView.separated(
+              key: ValueKey(date),
+              itemCount: tasks.length + 1,
+              separatorBuilder: (_, index) => index == tasks.length - 1
+                  ? const SizedBox(height: 2)
+                  : const Divider(height: 1),
+              itemBuilder: (context, index) {
+                if (index == tasks.length) {
+                  return Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Tooltip(
+                      message: 'Add to Today',
+                      excludeFromSemantics: true,
+                      child: SizedBox.square(
+                        dimension: 48,
+                        child: TextButton(
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size.square(48),
+                            padding: EdgeInsets.zero,
+                          ),
+                          onPressed: () => showDialog<void>(
+                            context: context,
+                            builder: (_) => _AddTodayDialog(
+                              planDate: date,
+                              expectedDate: actualDate,
+                            ),
+                          ),
+                          child: Semantics(
+                            label: 'Add to Today',
+                            excludeSemantics: true,
+                            child: Text(
+                              '+',
+                              style: _actionText.copyWith(fontSize: 22),
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   );
-                },
-              ),
+                }
+                final task = tasks[index];
+                return _TodayRow(
+                  key: ValueKey(task.item.id),
+                  task: task,
+                  onCompleted: (checked) => study.setTodayCompleted(
+                    task,
+                    checked,
+                    expectedDate: actualDate,
+                  ),
+                  onEdit: () =>
+                      openTodayEditor(context, task, expectedDate: actualDate),
+                );
+              },
             ),
+          ),
         ],
       ),
     );
@@ -281,16 +298,15 @@ class _AddTodayDialogState extends ConsumerState<_AddTodayDialog> {
               .todayTasks(widget.planDate)
               .map((t) => t.item.todoTaskId)
               .toSet();
-    final eligible = [
-      if (!standalone)
-        for (final topic in repository.todoTopics())
-          for (final task in repository.todoTasks(topic.id))
-            if (!task.completed && !linked.contains(task.id))
-              (task: task, topic: topic.title),
-    ];
-    final counts = <String, int>{};
-    for (final entry in eligible) {
-      counts.update(entry.task.text, (n) => n + 1, ifAbsent: () => 1);
+    final groups = <({TodoTopic topic, List<TodoTask> tasks})>[];
+    if (!standalone) {
+      for (final topic in repository.todoTopics()) {
+        final tasks = repository
+            .todoTasks(topic.id)
+            .where((task) => !task.completed && !linked.contains(task.id))
+            .toList();
+        if (tasks.isNotEmpty) groups.add((topic: topic, tasks: tasks));
+      }
     }
     final stale = widget.expectedDate != study.todayDate;
     return AlertDialog(
@@ -333,29 +349,42 @@ class _AddTodayDialogState extends ConsumerState<_AddTodayDialog> {
                   ),
                 ),
               ),
-              if (eligible.isEmpty)
+              if (groups.isEmpty)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 12),
                   child: Text('No available tasks.'),
                 ),
-              for (final entry in eligible)
-                CheckboxListTile(
-                  key: ValueKey('today-select-${entry.task.id}'),
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  value: selected.contains(entry.task.id),
-                  title: Text(entry.task.text),
-                  subtitle: counts[entry.task.text] == 1
-                      ? null
-                      : Text(entry.topic),
-                  onChanged: (value) => setState(() {
-                    if (value == true) {
-                      selected.add(entry.task.id);
-                    } else {
-                      selected.remove(entry.task.id);
-                    }
-                  }),
+              for (final (index, group) in groups.indexed) ...[
+                if (index > 0) const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 10, 8, 2),
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      group.topic.title,
+                      key: ValueKey('today-topic-${group.topic.id}'),
+                      style: Theme.of(context).textTheme.titleSmall!.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
                 ),
+                for (final task in group.tasks)
+                  CheckboxListTile(
+                    key: ValueKey('today-select-${task.id}'),
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    value: selected.contains(task.id),
+                    title: Text(task.text),
+                    onChanged: (value) => setState(() {
+                      if (value == true) {
+                        selected.add(task.id);
+                      } else {
+                        selected.remove(task.id);
+                      }
+                    }),
+                  ),
+              ],
             ],
             if (stale || error != null)
               _TodayError(
@@ -373,7 +402,11 @@ class _AddTodayDialogState extends ConsumerState<_AddTodayDialog> {
           onPressed:
               stale ||
                   (!standalone &&
-                      !eligible.any((e) => selected.contains(e.task.id)))
+                      !groups.any(
+                        (group) => group.tasks.any(
+                          (task) => selected.contains(task.id),
+                        ),
+                      ))
               ? null
               : save,
           child: const Text('Add'),

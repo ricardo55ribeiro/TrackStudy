@@ -17,7 +17,8 @@ import 'todo.dart';
 import 'today.dart';
 
 class TrackStudyApp extends ConsumerWidget {
-  const TrackStudyApp({super.key});
+  final Widget? editor;
+  const TrackStudyApp({super.key, this.editor});
   ThemeData _theme(Brightness brightness) {
     final dark = brightness == Brightness.dark;
     final scheme = ColorScheme.fromSeed(
@@ -62,7 +63,7 @@ class TrackStudyApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    ref.read(syncProvider);
+    if (editor == null) ref.read(syncProvider);
     return MaterialApp(
       title: 'TrackStudy',
       debugShowCheckedModeBanner: false,
@@ -80,7 +81,7 @@ class TrackStudyApp extends ConsumerWidget {
           child: child!,
         );
       },
-      home: const StudyShell(),
+      home: editor ?? const StudyShell(),
     );
   }
 }

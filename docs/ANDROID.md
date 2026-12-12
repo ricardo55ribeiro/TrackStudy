@@ -23,6 +23,19 @@ Copy the signed APK to your phone and open it in Files. If prompted, allow that 
 
 On a fresh installation, sign in to the same Supabase project and account before entering data if you want to adopt an existing cloud dataset. Settings shows sync status and pending changes.
 
+## Home-screen widgets
+
+Touch and hold a blank space on the home screen and open **Widgets**. Find **TrackStudy**, then place **Daily Schedule**, **Monthly View** or both. To resize a widget, touch and hold it and drag its resize handles. The widget picker and resize controls vary by launcher.
+
+- **Daily Schedule** shows the actual local day. Scroll from 00:00 to 24:00 to see recurring blocks and scheduled Today tasks. Tap the date to return to the current-time line. Tap **+** to add a recurring block for the current weekday.
+- **Monthly View** shows academic events and highlights the current local date. Use the arrows to browse and tap the month label to return to the current month. Each widget has its own displayed month. Tap **+** to add an event. The editor starts on today's date in the current month or the first day of a browsed month. You can edit that date.
+
+The **+** actions open the regular TrackStudy editors directly. Save stores the record locally and refreshes the widgets. Save, Cancel and Back close the editor and return to the launcher. If the widget asks you to initialize TrackStudy, open the main app once.
+
+The widgets read the local SQLite database. They work offline and use TrackStudy's Light, Dark or System theme. Successful edits and sync runs request a refresh. The schedule requests a current-time update about once a minute while Android can run it. Android can batch or defer refreshes, including in Doze or Battery Saver.
+
+The schedule tries to center itself when you add or resize the widget or when the date changes. On Android 16 QPR2 (API 36.1) or newer, TrackStudy can recenter after launcher reports establish about two minutes without scrolling. Some launchers batch or omit these reports. Tap the date to recenter at any time. Monthly View returns to the current month on a background update after about two minutes without using its navigation controls. Opening its event editor pauses that reset.
+
 ## Background sync
 
 While signed in, you can turn on **Settings → Sync → Background sync**. It is off by default and applies only to this Android device. TrackStudy asks Android to run a short sync about once an hour when a network connection is available, even with the app closed.
@@ -47,3 +60,5 @@ Use a dedicated emulator or test device, not your everyday installation. The deb
 ```
 
 Tests use fixture sessions/databases and a simulated second client/cloud. They do not sign into a real Supabase account. Run test/build commands sequentially in one checkout.
+
+To check the Kotlin widget queries against the Dart repository, generate the shared fixture with `TRACKSTUDY_WIDGET_FIXTURE` set to a new test directory and run `flutter test test/android_widget_fixture_test.dart`. Copy the generated `planning.sqlite` and `planning.json` into the debug app's private cache with ADB `run-as`. Build the test APK with `gradlew :app:assembleDebugAndroidTest` from `android`, install it on the same emulator and run `adb shell am instrument -w dev.trackstudy.trackstudy.test/dev.trackstudy.trackstudy.WidgetInstrumentation`.

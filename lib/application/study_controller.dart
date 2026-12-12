@@ -12,13 +12,23 @@ import '../domain/today.dart';
 final repositoryProvider = Provider<StudyRepository>(
   (ref) => throw UnimplementedError('Repository must be supplied at startup'),
 );
+final studyWriteProvider = Provider<void Function(void Function())?>(
+  (ref) => null,
+);
+final refreshOnResumeProvider = Provider<bool>((ref) => false);
 final studyProvider = ChangeNotifierProvider<StudyController>(
-  (ref) => StudyController(ref.watch(repositoryProvider)),
+  (ref) => StudyController(
+    ref.watch(repositoryProvider),
+    write: ref.watch(studyWriteProvider),
+    refreshOnResume: ref.watch(refreshOnResumeProvider),
+  ),
 );
 
 class StudyController extends ChangeNotifier with WidgetsBindingObserver {
   final StudyRepository repository;
   final DateTime Function() clock;
+  final void Function(void Function())? write;
+  final bool refreshOnResume;
   late Week current, selected;
   late String todayDate;
   List<WeeklyProgress> progress = [];
@@ -29,6 +39,8 @@ class StudyController extends ChangeNotifier with WidgetsBindingObserver {
     this.repository, {
     DateTime Function()? clock,
     bool watchClock = true,
+    this.write,
+    this.refreshOnResume = false,
   }) : clock = clock ?? DateTime.now {
     final now = this.clock();
     todayDate = LocalDate.key(now);
@@ -156,7 +168,12 @@ class StudyController extends ChangeNotifier with WidgetsBindingObserver {
 
   bool perform(void Function() operation) {
     try {
-      operation();
+      final writer = write;
+      if (writer == null) {
+        operation();
+      } else {
+        writer(operation);
+      }
       refresh();
       return error == null;
     } catch (e) {
@@ -286,6 +303,7 @@ class StudyController extends ChangeNotifier with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       checkClock();
+      if (refreshOnResume) refresh();
     }
   }
 

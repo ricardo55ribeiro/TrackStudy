@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_daily_name">TrackStudy - Daily Schedule</string>
+    <string name="widget_monthly_name">TrackStudy - Monthly View</string>
+    <string name="widget_daily_description">Today\'s recurring blocks and scheduled tasks</string>
+    <string name="widget_monthly_description">Academic events in a browsable month grid</string>
+    <string name="widget_unavailable">Open TrackStudy to initialize</string>
+</resources>

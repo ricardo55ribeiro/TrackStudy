@@ -10,7 +10,7 @@ The Today update uses SQLite schema 12 and writes JSON backup format 9. The upgr
 
 ## Today
 
-Use the arrows in **Today** to browse earlier or later dates. Use **+** to select incomplete To-Do tasks or create a day-only task for the displayed date. Each date has its own list in the order you added the tasks. Select a row to set or clear its time, choose a colour or remove it. New items start without a time and use Black when scheduled.
+Use the arrows in **Today** to browse earlier or later dates. Select **+** below the final task to add incomplete To-Do tasks by topic or create a day-only task for the displayed date. Each date has its own flat list in the order you added the tasks. Select a row to set or clear its time, choose a colour or remove it. New items start without a time and use Black when scheduled.
 
 Today stores a local calendar date and up to one wall-clock interval per item. A linked item takes its name and completion from the original To-Do task. Checking a linked item saves the original completion immediately. To-Do List keeps it in the active section for the usual five seconds, even if you switch tabs. Day-only items keep their own text and completion. Removed linked items can be added again with no interval and the default colour.
 

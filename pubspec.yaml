@@ -1,7 +1,7 @@
 name: trackstudy
 description: A calm, local-first weekly execution tracker.
 publish_to: none
-version: 1.11.1+18
+version: 1.12.0+19
 environment:
   sdk: '>=3.10.0 <4.0.0'
 dependencies:
@@ -18,6 +18,8 @@ dependencies:
   flutter_secure_storage: ^11.2.0
   http: ^1.6.0
   workmanager: ^0.10.10
+  jni: ^1.0.3
+  jni_flutter: ^1.0.3
 dev_dependencies:
   flutter_test:
     sdk: flutter
