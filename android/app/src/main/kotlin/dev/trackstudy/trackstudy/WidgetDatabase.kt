@@ -7,7 +7,7 @@ import android.system.Os
 import java.io.File
 
 internal object WidgetDatabase {
-    private const val SCHEMA = 12
+    private const val SCHEMA = 13
 
     data class Source(val file: File, val device: Long, val inode: Long)
     data class Data<T>(val theme: String, val items: List<T>)

@@ -145,7 +145,7 @@ void main() {
       repo.answerJournal(entry.id, 'Explanation', question: entry.question);
       repo.saveSchedule(block);
       final backup = repo.exportJson();
-      expect(jsonDecode(backup)['version'], 9);
+      expect(jsonDecode(backup)['version'], 10);
       final restored = memory();
       addTearDown(restored.close);
       restored.restoreJson(backup);

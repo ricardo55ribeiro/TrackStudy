@@ -33,7 +33,7 @@ class StudyDatabase {
     handle.execute('PRAGMA synchronous = FULL');
   }
 
-  static const version = 12;
+  static const version = 13;
   static const _planningColourColumn =
       "colour TEXT NOT NULL DEFAULT 'blue' CHECK(colour IN ('blue','orange','green','red','black','yellow'))";
   int get _schemaVersion =>
@@ -333,8 +333,51 @@ END;
 ''');
       }
       if (old < 12) _createToday();
+      if (old < 13) _addTodayCarryover();
       handle.execute('PRAGMA user_version = $version');
     });
+  }
+
+  void _addTodayCarryover() {
+    final columns = handle
+        .select('PRAGMA table_info(todo_tasks)')
+        .map((row) => row['name']);
+    if (!columns.contains('today_decisions')) {
+      handle.execute('''
+ALTER TABLE todo_tasks ADD COLUMN today_decisions TEXT NOT NULL DEFAULT '{}'
+ CHECK(json_valid(today_decisions) AND json_type(today_decisions)='object');
+''');
+    }
+    handle.execute('''
+ALTER TABLE today_items ADD COLUMN lineage TEXT REFERENCES today_items(id) DEFERRABLE INITIALLY DEFERRED;
+ALTER TABLE today_items ADD COLUMN carry_enabled INTEGER NOT NULL DEFAULT 0 CHECK(carry_enabled IN (0,1));
+ALTER TABLE today_items ADD COLUMN manual INTEGER NOT NULL DEFAULT 1 CHECK(manual IN (0,1));
+ALTER TABLE today_items ADD COLUMN legacy_completed_at TEXT
+ CHECK(legacy_completed_at IS NULL OR (todo_task_id IS NOT NULL AND julianday(legacy_completed_at) IS NOT NULL));
+ALTER TABLE today_items ADD COLUMN decision TEXT
+ CHECK(decision IS NULL OR (todo_task_id IS NULL AND json_valid(decision) AND json_type(decision)='array'));
+ALTER TABLE today_items ADD COLUMN field_versions TEXT NOT NULL DEFAULT '{}'
+ CHECK(json_valid(field_versions) AND json_type(field_versions)='object');
+
+CREATE UNIQUE INDEX today_logical_date ON today_items(COALESCE(todo_task_id,lineage,id),plan_date);
+CREATE INDEX today_rollover_dates ON today_items(plan_date) WHERE carry_enabled=1 AND removed_at IS NULL;
+CREATE INDEX today_standalone_lineage ON today_items(lineage,plan_date) WHERE lineage IS NOT NULL;
+CREATE TRIGGER today_lineage_insert BEFORE INSERT ON today_items
+WHEN (NEW.lineage IS NOT NULL AND (NEW.todo_task_id IS NOT NULL OR NEW.lineage=NEW.id
+       OR EXISTS(SELECT 1 FROM today_items WHERE id=NEW.lineage
+                 AND (lineage IS NOT NULL OR todo_task_id IS NOT NULL OR plan_date>=NEW.plan_date))))
+  OR (NEW.lineage IS NULL AND EXISTS(SELECT 1 FROM today_items WHERE lineage=NEW.id
+      AND (NEW.todo_task_id IS NOT NULL OR NEW.plan_date>=plan_date)))
+BEGIN SELECT RAISE(ABORT,'Invalid Today lineage'); END;
+CREATE TRIGGER today_lineage_immutable BEFORE UPDATE ON today_items
+WHEN NEW.lineage IS NOT OLD.lineage
+BEGIN SELECT RAISE(ABORT,'Invalid Today lineage'); END;
+
+UPDATE sync_meta SET value='1' WHERE key='applying';
+UPDATE today_items SET legacy_completed_at=(SELECT completed_at FROM todo_tasks WHERE id=todo_task_id)
+ WHERE todo_task_id IS NOT NULL;
+UPDATE sync_meta SET value='0' WHERE key='applying';
+''');
   }
 
   void _createToday() {

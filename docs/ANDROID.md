@@ -42,7 +42,7 @@ While signed in, you can turn on **Settings → Sync → Background sync**. It i
 
 Android controls the timing. Doze, Battery Saver and device policies can delay or skip a run. If you force-stop TrackStudy, open it again to allow background work to resume. Opening or resuming the app still checks for cloud changes. Turn the switch off at any time. Signing out also turns it off and cancels scheduled work.
 
-Background sync uses the same SQLite upgrade and Supabase migrations as foreground sync. Apply migration 011 to sync Today. [Supabase setup](SUPABASE.md#database-setup)
+Background sync uses the same carryover and SQLite code as the foreground app. The next supported startup, resume or authorized hourly sync fills missed local dates. Android can delay a worker past midnight. The widgets read existing SQLite dates and refresh after successful changes. To sync Today in 1.13, update the app over the existing installation after migration 012. [Upgrade order](SUPABASE.md#upgrade-to-113)
 
 ## Data and backup
 

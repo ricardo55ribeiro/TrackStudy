@@ -34,6 +34,7 @@ class StudyController extends ChangeNotifier with WidgetsBindingObserver {
   List<WeeklyProgress> progress = [];
   String? error;
   Timer? _timer;
+  Timer? _rollover;
   final _completionGrace = <String, ({String stamp, Timer timer})>{};
   StudyController(
     this.repository, {
@@ -46,6 +47,7 @@ class StudyController extends ChangeNotifier with WidgetsBindingObserver {
     todayDate = LocalDate.key(now);
     current = Week.containing(now);
     selected = current;
+    reconcileToday();
     refresh();
     if (watchClock) {
       WidgetsBinding.instance.addObserver(this);
@@ -209,15 +211,21 @@ class StudyController extends ChangeNotifier with WidgetsBindingObserver {
   }) => perform(() {
     final item = task.item;
     requireCurrentDate(expectedDate);
-    if (task.source case final source?) {
-      if (!repository
-          .todayTasks(item.planDate)
-          .any((t) => t.item.id == item.id)) {
-        throw const FormatException('This Today item is no longer available.');
+    final source = task.source;
+    final stamp = repository.setTodayCompleted(
+      item.id,
+      item.planDate,
+      completed,
+      undoTodoCompletion: source != null && isInCompletionGrace(source)
+          ? source.completedAt
+          : null,
+    );
+    if (source != null) {
+      if (stamp != null) {
+        _startCompletionGrace(source.id, stamp);
+      } else if (repository.todoTask(source.id)?.completed != true) {
+        _cancelCompletion(source.id);
       }
-      _setTodoCompleted(source, completed);
-    } else {
-      repository.setTodayCompleted(item.id, item.planDate, completed);
     }
   });
 
@@ -237,14 +245,41 @@ class StudyController extends ChangeNotifier with WidgetsBindingObserver {
     }
     final stamp = repository.completeTodoTask(task.id);
     if (stamp == null) return;
-    _cancelCompletion(task.id);
-    _completionGrace[task.id] = (
+    _startCompletionGrace(task.id, stamp);
+  }
+
+  void _startCompletionGrace(String id, String stamp) {
+    _cancelCompletion(id);
+    _completionGrace[id] = (
       stamp: stamp,
       timer: Timer(const Duration(seconds: 5), () {
-        _completionGrace.remove(task.id);
+        _completionGrace.remove(id);
         notifyListeners();
       }),
     );
+  }
+
+  void reconcileToday({String after = ''}) {
+    _rollover?.cancel();
+    try {
+      String? cursor;
+      void run() => cursor = repository.reconcileToday(after: after);
+      final writer = write;
+      if (writer == null) {
+        run();
+      } else {
+        writer(run);
+      }
+      if (cursor case final next?) {
+        _rollover = Timer(Duration.zero, () {
+          reconcileToday(after: next);
+          refresh();
+        });
+      }
+    } catch (e) {
+      error = 'Today tasks could not be carried forward. $e';
+      notifyListeners();
+    }
   }
 
   void requireCurrentDate(String expected) {
@@ -259,6 +294,7 @@ class StudyController extends ChangeNotifier with WidgetsBindingObserver {
     final date = LocalDate.key(now);
     final dateChanged = date != todayDate;
     todayDate = date;
+    if (dateChanged) reconcileToday();
     final next = Week.containing(now);
     if (next != current) {
       final following = selected == current;
@@ -303,6 +339,7 @@ class StudyController extends ChangeNotifier with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       checkClock();
+      reconcileToday();
       if (refreshOnResume) refresh();
     }
   }
@@ -313,6 +350,7 @@ class StudyController extends ChangeNotifier with WidgetsBindingObserver {
       _cancelCompletion(id);
     }
     _timer?.cancel();
+    _rollover?.cancel();
     if (_timer != null) {
       WidgetsBinding.instance.removeObserver(this);
     }

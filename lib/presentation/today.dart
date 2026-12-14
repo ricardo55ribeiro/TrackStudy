@@ -102,59 +102,96 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
             ],
           ),
           Expanded(
-            child: ListView.separated(
-              key: ValueKey(date),
-              itemCount: tasks.length + 1,
-              separatorBuilder: (_, index) => index == tasks.length - 1
-                  ? const SizedBox(height: 2)
-                  : const Divider(height: 1),
-              itemBuilder: (context, index) {
-                if (index == tasks.length) {
-                  return Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: Tooltip(
-                      message: 'Add to Today',
-                      excludeFromSemantics: true,
-                      child: SizedBox.square(
-                        dimension: 48,
-                        child: TextButton(
-                          style: TextButton.styleFrom(
-                            minimumSize: const Size.square(48),
-                            padding: EdgeInsets.zero,
+            child: CustomScrollView(
+              key: PageStorageKey(date),
+              slivers: [
+                SliverReorderableList(
+                  key: ValueKey((
+                    date,
+                    tasks.map((task) => task.item.id).join(','),
+                  )),
+                  itemCount: tasks.length,
+                  proxyDecorator: (child, index, animation) => Material(
+                    color: theme.colorScheme.surfaceContainer,
+                    elevation: 2,
+                    borderRadius: BorderRadius.circular(6),
+                    child: child,
+                  ),
+                  onReorderItem: (oldIndex, newIndex) {
+                    final expected = [for (final task in tasks) task.item.id];
+                    final reordered = [...expected];
+                    reordered.insert(newIndex, reordered.removeAt(oldIndex));
+                    study.perform(
+                      () => study.repository.reorderTodayTasks(
+                        date,
+                        reordered,
+                        expectedOrder: expected,
+                      ),
+                    );
+                  },
+                  itemBuilder: (context, index) {
+                    final task = tasks[index];
+                    return Column(
+                      key: ValueKey(task.item.id),
+                      children: [
+                        _TodayRow(
+                          task: task,
+                          index: index,
+                          onCompleted: date.compareTo(actualDate) > 0
+                              ? null
+                              : (checked) => study.setTodayCompleted(
+                                  task,
+                                  checked,
+                                  expectedDate: actualDate,
+                                ),
+                          onEdit: () => openTodayEditor(
+                            context,
+                            task,
+                            expectedDate: actualDate,
                           ),
-                          onPressed: () => showDialog<void>(
-                            context: context,
-                            builder: (_) => _AddTodayDialog(
-                              planDate: date,
-                              expectedDate: actualDate,
+                        ),
+                        if (index < tasks.length - 1) const Divider(height: 1),
+                      ],
+                    );
+                  },
+                ),
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.only(top: tasks.isEmpty ? 0 : 2),
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Tooltip(
+                        message: 'Add to Today',
+                        excludeFromSemantics: true,
+                        child: SizedBox.square(
+                          dimension: 48,
+                          child: TextButton(
+                            style: TextButton.styleFrom(
+                              minimumSize: const Size.square(48),
+                              padding: EdgeInsets.zero,
                             ),
-                          ),
-                          child: Semantics(
-                            label: 'Add to Today',
-                            excludeSemantics: true,
-                            child: Text(
-                              '+',
-                              style: _actionText.copyWith(fontSize: 22),
+                            onPressed: () => showDialog<void>(
+                              context: context,
+                              builder: (_) => _AddTodayDialog(
+                                planDate: date,
+                                expectedDate: actualDate,
+                              ),
+                            ),
+                            child: Semantics(
+                              label: 'Add to Today',
+                              excludeSemantics: true,
+                              child: Text(
+                                '+',
+                                style: _actionText.copyWith(fontSize: 22),
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                  );
-                }
-                final task = tasks[index];
-                return _TodayRow(
-                  key: ValueKey(task.item.id),
-                  task: task,
-                  onCompleted: (checked) => study.setTodayCompleted(
-                    task,
-                    checked,
-                    expectedDate: actualDate,
                   ),
-                  onEdit: () =>
-                      openTodayEditor(context, task, expectedDate: actualDate),
-                );
-              },
+                ),
+              ],
             ),
           ),
         ],
@@ -165,11 +202,12 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
 
 class _TodayRow extends StatelessWidget {
   final TodayTask task;
-  final ValueChanged<bool> onCompleted;
+  final int index;
+  final ValueChanged<bool>? onCompleted;
   final VoidCallback onEdit;
   const _TodayRow({
-    super.key,
     required this.task,
+    required this.index,
     required this.onCompleted,
     required this.onEdit,
   });
@@ -191,6 +229,38 @@ class _TodayRow extends StatelessWidget {
             '${WallTime.label(item.startMinute!)} - ${WallTime.label(item.endMinute!)}',
             style: Theme.of(context).textTheme.bodySmall,
           );
+    final android = Theme.of(context).platform == TargetPlatform.android;
+    final body = InkWell(
+      onTap: onEdit,
+      mouseCursor: android ? null : SystemMouseCursors.grab,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final narrow =
+                  item.startMinute != null &&
+                  box.maxWidth < MediaQuery.textScalerOf(context).scale(270);
+              if (narrow) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [title, const SizedBox(height: 4), time],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: title),
+                  const SizedBox(width: 8),
+                  time,
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
     return Row(
       children: [
         SizedBox.square(
@@ -200,41 +270,15 @@ class _TodayRow extends StatelessWidget {
             semanticLabel:
                 '${task.completed ? 'Restore' : 'Complete'} ${task.title}',
             value: task.completed,
-            onChanged: (value) => onCompleted(value!),
+            onChanged: onCompleted == null
+                ? null
+                : (value) => onCompleted!(value!),
           ),
         ),
         Expanded(
-          child: InkWell(
-            onTap: onEdit,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 48),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
-                child: LayoutBuilder(
-                  builder: (context, box) {
-                    final narrow =
-                        item.startMinute != null &&
-                        box.maxWidth <
-                            MediaQuery.textScalerOf(context).scale(270);
-                    if (narrow) {
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [title, const SizedBox(height: 4), time],
-                      );
-                    }
-                    return Row(
-                      children: [
-                        Expanded(child: title),
-                        const SizedBox(width: 8),
-                        time,
-                      ],
-                    );
-                  },
-                ),
-              ),
-            ),
-          ),
+          child: android
+              ? ReorderableDelayedDragStartListener(index: index, child: body)
+              : ReorderableDragStartListener(index: index, child: body),
         ),
       ],
     );
@@ -310,7 +354,7 @@ class _AddTodayDialogState extends ConsumerState<_AddTodayDialog> {
     }
     final stale = widget.expectedDate != study.todayDate;
     return AlertDialog(
-      title: Text(standalone ? 'New task for today only' : 'Add to Today'),
+      title: Text(standalone ? 'New standalone task' : 'Add to Today'),
       content: SizedBox(
         width: 420,
         child: ListView(
@@ -343,10 +387,7 @@ class _AddTodayDialogState extends ConsumerState<_AddTodayDialog> {
                           standalone = true;
                           error = null;
                         }),
-                  child: const Text(
-                    'New task for today only',
-                    style: _actionText,
-                  ),
+                  child: const Text('New standalone task', style: _actionText),
                 ),
               ),
               if (groups.isEmpty)

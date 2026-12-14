@@ -179,6 +179,7 @@ Future<bool> runAndroidBackgroundSync(
           store,
           session.gateway,
           backup: () => backupBeforeFirstSync(repository),
+          reconcileToday: repository.reconcileTodayForSync,
         );
         await engine.synchronize(account, config.url, allowed);
         refreshAndroidWidgets();

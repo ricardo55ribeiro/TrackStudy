@@ -7,6 +7,7 @@ import '../domain/planning.dart';
 import '../domain/today.dart';
 import 'sync_gateway.dart';
 import 'sync_history.dart';
+import 'today_sync.dart';
 
 /// Durable replication metadata is separate from user-visible domain tables.
 class SyncStore {
@@ -133,8 +134,19 @@ class SyncStore {
       row['included'] = row['included'] == 1;
       row['is_baseline'] = row['is_baseline'] == 1;
     }
-    for (final field in ['experiment', 'content', 'sync_history']) {
-      if (row.containsKey(field)) row[field] = jsonDecode(row[field] as String);
+    for (final field in [
+      'experiment',
+      'content',
+      'sync_history',
+      'today_decisions',
+      'field_versions',
+      'decision',
+    ]) {
+      if (row[field] is String) row[field] = jsonDecode(row[field] as String);
+    }
+    if (table == 'today_items') {
+      row['manual'] = row['manual'] == 1;
+      row['carry_enabled'] = row['carry_enabled'] == 1;
     }
     return row;
   }
@@ -199,9 +211,39 @@ class SyncStore {
         );
       }
       final restoreOmissions = <String>[];
+      final restoredTodo = <String, (Object?, Map<String, TodayDecision>)>{};
+      final restoredStandalone = <String, TodayDecision>{};
       final replaceToday = fullPull && meta('today_restore_pending') == '1';
       for (final table in syncTables) {
         for (final row in remote[table] ?? <SyncRow>[]) {
+          if (replaceToday && table == 'todo_tasks') {
+            final id = row['id'] as String;
+            final local = database.handle.select(
+              'SELECT completed_at,today_decisions FROM todo_tasks WHERE id=? AND deleted_at IS NULL',
+              [id],
+            ).firstOrNull;
+            if (local != null) {
+              restoredTodo[id] = (
+                local['completed_at'],
+                TodayDecision.log(local['today_decisions']),
+              );
+            }
+          }
+          if (replaceToday &&
+              table == 'today_items' &&
+              row['todo_task_id'] == null) {
+            final id = row['id'] as String;
+            final local = database.handle.select(
+              'SELECT decision,plan_date FROM today_items WHERE id=? AND removed_at IS NULL',
+              [id],
+            ).firstOrNull;
+            if (local?['decision'] case final decision?) {
+              restoredStandalone[id] = TodayDecision.parse(
+                decision,
+                local!['plan_date'] as String,
+              );
+            }
+          }
           if (replaceToday &&
               table == 'today_items' &&
               row['removed_at'] == null &&
@@ -223,9 +265,16 @@ SELECT id FROM today_items WHERE id=? OR (plan_date=? AND todo_task_id=?)
       setMeta('applying', '0');
       if (replaceToday) {
         final stamp = DateTime.now().toUtc().toIso8601String();
+        _replaceTodayDecisions(restoredTodo, restoredStandalone, stamp);
         for (final id in restoreOmissions) {
           database.handle.execute(
-            'UPDATE today_items SET removed_at=?,updated_at=? WHERE id=?',
+            r'''
+UPDATE today_items SET removed_at=?,updated_at=?,
+ field_versions=json_set(field_versions,'$.membership',json_array(
+    (SELECT CAST(value AS INTEGER)+1 FROM sync_meta WHERE key='clock'),
+    (SELECT value FROM sync_meta WHERE key='device')))
+WHERE id=?
+''',
             [stamp, stamp, id],
           );
         }
@@ -241,6 +290,71 @@ WHERE deleted_at IS NULL AND topic_id IN (SELECT id FROM todo_topics WHERE delet
       guard?.call();
       if (markInitialSync) setMeta('initial_sync', 'yes');
     });
+  }
+
+  void _replaceTodayDecisions(
+    Map<String, (Object?, Map<String, TodayDecision>)> todo,
+    Map<String, TodayDecision> standalone,
+    String stamp,
+  ) {
+    final db = database.handle;
+    final day = LocalDate.key(DateTime.parse(stamp).toLocal());
+    List<Object> version() => [int.parse(meta('clock')) + 1, meta('device')];
+    bool matches(TodayDecision? a, TodayDecision? b) =>
+        a?.completed == b?.completed &&
+        a?.editedDate == b?.editedDate &&
+        a?.stamp == b?.stamp;
+    for (final entry in todo.entries) {
+      final local = db.select(
+        'SELECT completed_at,today_decisions FROM todo_tasks WHERE id=? AND deleted_at IS NULL',
+        [entry.key],
+      ).firstOrNull;
+      if (local == null) continue;
+      final (completedAt, restored) = entry.value;
+      final observed = TodayDecision.log(local['today_decisions']);
+      final keys = {...observed.keys, ...restored.keys};
+      if (local['completed_at'] == completedAt &&
+          keys.every((key) => matches(observed[key], restored[key]))) {
+        continue;
+      }
+      final next = version();
+      db.execute(
+        'UPDATE todo_tasks SET completed_at=?,today_decisions=?,updated_at=? WHERE id=?',
+        [
+          completedAt,
+          jsonEncode({
+            for (final key in keys)
+              key: [
+                ...next,
+                ...(restored[key]?.toJson().skip(2) ??
+                    [key.compareTo(day) > 0 ? key : day, stamp, null]),
+              ],
+          }),
+          stamp,
+          entry.key,
+        ],
+      );
+    }
+    for (final entry in standalone.entries) {
+      final row = db.select(
+        'SELECT decision,plan_date FROM today_items WHERE id=? AND removed_at IS NULL',
+        [entry.key],
+      ).firstOrNull;
+      if (row == null) continue;
+      final prior = row['decision'];
+      if (prior != null &&
+          matches(
+            TodayDecision.parse(prior, row['plan_date'] as String),
+            entry.value,
+          )) {
+        continue;
+      }
+      db.execute('UPDATE today_items SET decision=?,updated_at=? WHERE id=?', [
+        jsonEncode([...version(), ...entry.value.toJson().skip(2)]),
+        stamp,
+        entry.key,
+      ]);
+    }
   }
 
   void _applyRow(String table, SyncRow remote, String account) {
@@ -263,6 +377,19 @@ WHERE deleted_at IS NULL AND topic_id IN (SELECT id FROM todo_topics WHERE delet
         throw const FormatException('Incomplete cloud Today record.');
       }
       TodayItem.fromMap(remote).validate();
+      remote = {
+        'lineage': null,
+        'legacy_completed_at': null,
+        'decision': null,
+        'manual': true,
+        'carry_enabled': false,
+        'field_versions': <String, Object>{},
+        ...remote,
+      };
+    }
+    if (table == 'todo_tasks') {
+      remote = {'today_decisions': <String, Object>{}, ...remote};
+      TodayDecision.log(remote['today_decisions']);
     }
     final version = remote['sync_version'] as int;
     final remoteHistory = historyOf(remote);
@@ -319,6 +446,7 @@ WHERE deleted_at IS NULL AND topic_id IN (SELECT id FROM todo_topics WHERE delet
       FROM $table t JOIN sync_records s ON s.record_id=t.id AND s.table_name=? WHERE t.id=?''',
       [table, id],
     );
+    var pending = false;
     if (rows.isNotEmpty) {
       final local = _wire(table, Map<String, dynamic>.from(rows.first));
       final localHistory = historyOf(local);
@@ -342,18 +470,24 @@ WHERE deleted_at IS NULL AND topic_id IN (SELECT id FROM todo_topics WHERE delet
       }
       if (table == 'today_items') {
         if (remote['plan_date'] != local['plan_date'] ||
-            remote['todo_task_id'] != local['todo_task_id']) {
+            remote['todo_task_id'] != local['todo_task_id'] ||
+            remote['lineage'] != local['lineage']) {
           throw const FormatException('Cloud Today identity changed.');
         }
-        final removal = todayRemovalWinner(
-          remote,
-          local,
-          remoteHistory,
-          localHistory,
-        );
-        if (removal != null) order = removal ? 1 : -1;
       }
-      if (order < 0) {
+      if (table == 'today_items' || table == 'todo_tasks') {
+        final reconciled = table == 'today_items'
+            ? mergeTodayFields(remote, local, order >= 0)
+            : mergeTodoDecisions(remote, local, order >= 0);
+        pending =
+            !sameSyncContent(remote, reconciled) ||
+            reconciled['sync_version'] != remote['sync_version'] ||
+            reconciled['sync_writer'] != remote['sync_writer'];
+        if (divergent && table == 'todo_tasks') {
+          _saveConflict(table, order < 0 ? remote : local);
+        }
+        remote = reconciled;
+      } else if (order < 0) {
         if (divergent) _saveConflict(table, remote);
         database.handle.execute(
           'UPDATE sync_records SET history=?,dirty=1 WHERE table_name=? AND record_id=?',
@@ -361,7 +495,9 @@ WHERE deleted_at IS NULL AND topic_id IN (SELECT id FROM todo_topics WHERE delet
         );
         return;
       }
-      if (divergent) _saveConflict(table, local);
+      if (divergent && table != 'today_items' && table != 'todo_tasks') {
+        _saveConflict(table, local);
+      }
       if (table == 'weekly_goals' &&
           (local['measurement'] != remote['measurement'] ||
               local['unit'] != remote['unit']) &&
@@ -412,8 +548,17 @@ WHERE deleted_at IS NULL AND topic_id IN (SELECT id FROM todo_topics WHERE delet
     if (table == 'journal') Map<String, String>.from(data['experiment'] as Map);
     if (table == 'schedule_blocks') ScheduleBlock.fromMap(data).validate();
     if (table == 'academic_events') AcademicEvent.fromMap(data).validate();
-    for (final field in ['experiment', 'content']) {
-      if (data.containsKey(field)) data[field] = jsonEncode(data[field]);
+    for (final field in [
+      'experiment',
+      'content',
+      'today_decisions',
+      'field_versions',
+      'decision',
+    ]) {
+      if (data[field] != null) data[field] = jsonEncode(data[field]);
+    }
+    for (final flag in ['manual', 'carry_enabled']) {
+      if (data.containsKey(flag)) data[flag] = data[flag] == true ? 1 : 0;
     }
     for (final field in [
       'created_at',
@@ -424,6 +569,7 @@ WHERE deleted_at IS NULL AND topic_id IN (SELECT id FROM todo_topics WHERE delet
       'answered_at',
       'completed_at',
       'removed_at',
+      'legacy_completed_at',
       'changed_at',
     ]) {
       if (data[field] != null) {
@@ -439,9 +585,9 @@ WHERE deleted_at IS NULL AND topic_id IN (SELECT id FROM todo_topics WHERE delet
       [
         table,
         id,
-        version,
+        remote['sync_version'],
         remote['sync_writer'],
-        coversHistory(remoteHistory, mergedHistory) ? 0 : 1,
+        !pending && coversHistory(remoteHistory, mergedHistory) ? 0 : 1,
         jsonEncode(mergedHistory),
       ],
     );

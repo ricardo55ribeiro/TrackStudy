@@ -51,6 +51,7 @@ Future<void> main(List<String> arguments) async {
           ? AndroidBackgroundSync(store, config)
           : null,
       backup: () => backupBeforeFirstSync(repository),
+      reconcileToday: repository.reconcileTodayForSync,
     );
     final background = WindowsBackground();
     if (Platform.isWindows) await background.initialize(repository, sync);

@@ -250,7 +250,7 @@ void main() {
         source.saveAcademicEvent(colouredEvent(colour));
       }
       final backup = source.exportJson();
-      expect(jsonDecode(backup)['version'], 9);
+      expect(jsonDecode(backup)['version'], 10);
       target.restoreJson(backup);
       expect(
         target.schedule(1).map((b) => b.colour).toSet(),

@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -43,6 +45,81 @@ Future<void> launch(
   ),
 );
 
+Future<void> dragTodayRow(
+  WidgetTester tester,
+  String title,
+  Offset end, {
+  required bool android,
+  bool cancel = false,
+}) async {
+  final start = tester.getCenter(find.text(title));
+  final gesture = await tester.startGesture(
+    start,
+    kind: android ? PointerDeviceKind.touch : PointerDeviceKind.mouse,
+  );
+  if (android) {
+    await tester.pump(kLongPressTimeout + const Duration(milliseconds: 80));
+  }
+  for (var step = 1; step <= 12; step++) {
+    await gesture.moveTo(
+      Offset.lerp(start, Offset(start.dx, end.dy), step / 12)!,
+    );
+    await tester.pump(const Duration(milliseconds: 40));
+  }
+  if (cancel) {
+    await gesture.cancel();
+  } else {
+    await gesture.up();
+  }
+  await tester.pumpAndSettle();
+}
+
+Future<void> exerciseTodayReorder(
+  WidgetTester tester,
+  StudyController study, {
+  required bool android,
+}) async {
+  final repo = study.repository;
+  final date = study.todayDate;
+  final a = repo.addTodayTask(date, 'First reorder task');
+  final b = repo.addTodayTask(date, 'Second reorder task');
+  final c = repo.addTodayTask(date, 'Third reorder task');
+  repo.setTodayCompleted(b, date, true);
+  Iterable<String> order() => repo.todayTasks(date).map((t) => t.item.id);
+  study.refresh();
+  await selectTab(tester, StudyTab.today);
+  await dragTodayRow(
+    tester,
+    'First reorder task',
+    tester.getCenter(addToToday),
+    android: android,
+  );
+  expect(order(), [b, c, a]);
+  await dragTodayRow(
+    tester,
+    'First reorder task',
+    tester.getCenter(key(b)) + const Offset(0, 6),
+    android: android,
+    cancel: true,
+  );
+  expect(order(), [b, c, a]);
+  await dragTodayRow(
+    tester,
+    'First reorder task',
+    tester.getCenter(key(b)) + const Offset(0, 6),
+    android: android,
+  );
+  expect(order(), [a, b, c]);
+  expect(repo.todayTasks(date)[1].completed, isTrue);
+  expect(
+    tester.getTopLeft(addToToday).dy,
+    greaterThanOrEqualTo(tester.getBottomLeft(key(c)).dy),
+  );
+  await tap(tester, find.text('Second reorder task'));
+  expect(find.text('Save time'), findsOneWidget);
+  await tap(tester, find.text('Cancel'));
+}
+
 Future<void> exerciseToday(
   WidgetTester tester,
   StudyController study, {
@@ -62,7 +139,7 @@ Future<void> exerciseToday(
   expect(key('today-reset'), findsOneWidget);
   expect(find.text('Add tasks for today using +'), findsNothing);
   expect(
-    find.descendant(of: screen, matching: find.byType(ListView)),
+    find.descendant(of: screen, matching: find.byType(CustomScrollView)),
     findsOneWidget,
   );
   expect(find.text('+'), findsOneWidget);
@@ -83,7 +160,7 @@ Future<void> exerciseToday(
     greaterThan(tester.getBottomLeft(find.text('Read research paper')).dy),
   );
   await tap(tester, find.byTooltip('Add to Today'));
-  await tap(tester, find.text('New task for today only'));
+  await tap(tester, find.text('New standalone task'));
   const solo =
       'Buy groceries after picking up the reading list from the library';
   await enter(tester, 'Task name', solo);
@@ -175,6 +252,78 @@ Future<void> exerciseToday(
 }
 
 void main() {
+  testWidgets(
+    'a touch scroll leaves order intact and a held drag scrolls the list',
+    (tester) async {
+      final now = DateTime(2026, 12, 10, 9);
+      final repo = LocalStudyRepository(
+        StudyDatabase(sqlite3.openInMemory()),
+        clock: () => now,
+      );
+      addTearDown(repo.close);
+      final study = StudyController(repo, clock: () => now, watchClock: false);
+      final ids = [
+        for (var index = 0; index < 60; index++)
+          repo.addTodayTask(study.todayDate, 'Scroll task $index'),
+      ];
+      await launch(tester, study);
+      await selectTab(tester, StudyTab.today);
+      final list = find.descendant(
+        of: find.byType(TodayScreen),
+        matching: find.byType(Scrollable),
+      );
+      final position = tester.state<ScrollableState>(list).position;
+      await tester.drag(find.text('Scroll task 3'), const Offset(0, -250));
+      await tester.pumpAndSettle();
+      expect(position.pixels, greaterThan(0));
+      expect(repo.todayTasks(study.todayDate).map((t) => t.item.id), ids);
+      position.jumpTo(0);
+      await tester.pumpAndSettle();
+
+      final start = tester.getCenter(find.text('Scroll task 0'));
+      final bottom = tester.getBottomLeft(list).dy;
+      final gesture = await tester.startGesture(start);
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 80));
+      for (var step = 1; step <= 12; step++) {
+        await gesture.moveTo(
+          Offset.lerp(start, Offset(start.dx, bottom - 6), step / 12)!,
+        );
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      for (var step = 0; step < 8; step++) {
+        await tester.pump(const Duration(milliseconds: 80));
+      }
+      expect(position.pixels, greaterThan(60));
+      await gesture.cancel();
+      await tester.pumpAndSettle();
+      expect(repo.todayTasks(study.todayDate).map((t) => t.item.id), ids);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'reorder both directions and cancel a Today drag',
+    (tester) async {
+      final now = DateTime(2026, 12, 10, 9);
+      final repo = LocalStudyRepository(
+        StudyDatabase(sqlite3.openInMemory()),
+        clock: () => now,
+      );
+      addTearDown(repo.close);
+      final study = StudyController(repo, clock: () => now, watchClock: false);
+      await launch(tester, study);
+      await exerciseTodayReorder(
+        tester,
+        study,
+        android: defaultTargetPlatform == TargetPlatform.android,
+      );
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.windows,
+      TargetPlatform.android,
+    }),
+  );
+
   for (final platform in [TargetPlatform.windows, TargetPlatform.android]) {
     testWidgets(
       'Today works through the shell, To-Do grace and schedule on $platform',
@@ -218,7 +367,7 @@ void main() {
     await launch(tester, study);
     await selectTab(tester, StudyTab.today);
     await tap(tester, addToToday);
-    await tap(tester, find.text('New task for today only'));
+    await tap(tester, find.text('New standalone task'));
     await tester.enterText(field('Task name'), 'Stale draft');
     now = DateTime(2026, 12, 11);
     await tap(tester, find.widgetWithText(FilledButton, 'Add'));
@@ -257,7 +406,7 @@ void main() {
     study.checkClock();
     await tester.pumpAndSettle();
     expect(dateLabel(), 'Friday, 1 January');
-    expect(find.text('December plan'), findsNothing);
+    expect(find.text('December plan'), findsOneWidget);
 
     await tap(tester, find.byTooltip('Previous day'));
     expect(dateLabel(), 'Thursday, 31 December 2026');
@@ -278,9 +427,10 @@ void main() {
     await selectTab(tester, StudyTab.today);
     expect(dateLabel(), 'Sunday, 3 January');
     expect(repo.todayTasks('2026-12-31').single.title, 'December plan');
-    for (final day in [1, 2, 3, 4]) {
-      expect(repo.todayTasks('2027-01-0$day'), isEmpty);
+    for (final day in [1, 2, 3]) {
+      expect(repo.todayTasks('2027-01-0$day').single.title, 'December plan');
     }
+    expect(repo.todayTasks('2027-01-04'), isEmpty);
   });
 
   for (final (date, disabled) in [
@@ -312,7 +462,7 @@ void main() {
   }
 
   testWidgets(
-    'past and future plans use their own dates and shared completion',
+    'past and future plans retain their own schedules and dated completion',
     (tester) async {
       var now = DateTime(2027, 1, 3, 9);
       const past = '2027-01-02';
@@ -342,16 +492,20 @@ void main() {
         await tap(tester, addSelection);
         await tap(tester, addToToday);
         expect(key('today-select-$source'), findsNothing);
-        await tap(tester, find.text('New task for today only'));
+        await tap(tester, find.text('New standalone task'));
         await enter(tester, 'Task name', title);
         await tap(tester, addSelection);
 
         final standalone = repo.todayTasks(date).last.item.id;
         final check = key('today-check-$standalone');
-        await tap(tester, check);
-        expect(repo.todayTasks(date).last.completed, isTrue);
-        expect(repo.todoTask(source)!.completed, isFalse);
-        await tap(tester, check);
+        if (date == past) {
+          await tap(tester, check);
+          expect(repo.todayTasks(date).last.completed, isTrue);
+          expect(repo.todoTask(source)!.completed, isFalse);
+          await tap(tester, check);
+        } else {
+          expect(tester.widget<Checkbox>(check).onChanged, isNull);
+        }
         expect(repo.todayTasks(date).last.completed, isFalse);
         await tap(tester, find.text(title));
         await tap(tester, find.text('Remove from Today'));
@@ -371,13 +525,15 @@ void main() {
       expect(repo.todayTasks(study.todayDate), isEmpty);
       final futureId = repo.todayTasks(future).single.item.id;
       final pastId = repo.todayTasks(past).single.item.id;
-      await tap(tester, key('today-check-$futureId'));
-      expect(study.isInCompletionGrace(repo.todoTask(source)!), isTrue);
-      expect(repo.todayTasks(past).single.completed, isTrue);
-      expect(repo.todayTasks(future).single.completed, isTrue);
+      expect(
+        tester.widget<Checkbox>(key('today-check-$futureId')).onChanged,
+        isNull,
+      );
       await tap(tester, key('today-reset'));
       await tap(tester, find.byTooltip('Previous day'));
       await tap(tester, key('today-check-$pastId'));
+      expect(study.isInCompletionGrace(repo.todoTask(source)!), isTrue);
+      expect(repo.todayTasks(past).single.completed, isTrue);
       expect(repo.todayTasks(future).single.completed, isFalse);
 
       final pastBlock = key('block-today:$pastId');
@@ -469,13 +625,13 @@ void main() {
     );
     await tap(tester, find.text('Cancel'));
     expect(repo.todayTasks(planDate).single.item.startMinute, isNull);
-    expect(repo.todayTasks('2026-12-11'), isEmpty);
-    expect(repo.todayTasks('2026-12-12'), isEmpty);
+    expect(repo.todayTasks('2026-12-11').single.title, 'Existing plan');
+    expect(repo.todayTasks('2026-12-12').single.title, 'Existing plan');
     await tap(tester, addToToday);
     await tap(tester, key('today-select-$source'));
     await tap(tester, addSelection);
     expect(repo.todayTasks(planDate).last.item.todoTaskId, source);
-    expect(repo.todayTasks('2026-12-12'), isEmpty);
+    expect(repo.todayTasks('2026-12-12').single.title, 'Existing plan');
   });
 
   testWidgets(
@@ -588,7 +744,7 @@ void main() {
       greaterThan(tester.getBottomLeft(find.text('Planned task 60')).dy),
     );
     await tap(tester, addToToday);
-    expect(find.text('New task for today only'), findsOneWidget);
+    expect(find.text('New standalone task'), findsOneWidget);
   });
 
   testWidgets('a changed remote completion invalidates presentation grace', (

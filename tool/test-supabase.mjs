@@ -508,5 +508,105 @@ try {
     await rejects(()=>db.query(`update public.${table} set user_id=$1`,[b]),`${table}: anonymous update denied`);
     await rejects(()=>db.exec(`delete from public.${table}`),`${table}: anonymous delete denied`);
   }
+  await db.exec('reset role; set role authenticated');
+  await asUser(a);
+  const legacySource = await merge('todo_tasks',{
+    ...sourceTask,id:randomUUID(),text:'Legacy completion',
+    completed_at:'2026-12-10T09:00:00Z',deleted_at:null,
+  });
+  const legacyToday = await merge('today_items',{
+    ...today,id:randomUUID(),todo_task_id:legacySource.id,
+  });
+  await db.exec('reset role');
+  await db.exec(await readFile(new URL('../supabase/migrations/012_today_carryover.sql',import.meta.url),'utf8'));
+  await db.exec('set role authenticated');
+  await asUser(a);
+  const migrated = (await db.query('select * from public.today_items where id=$1',[legacyToday.id])).rows[0];
+  check(migrated.legacy_completed_at!==null && migrated.completed_at===null,'012 keeps the previously visible linked completion');
+  check(migrated.sync_version===legacyToday.sync_version && migrated.revision===legacyToday.revision &&
+    JSON.stringify(migrated.sync_history)===JSON.stringify(legacyToday.sync_history) &&
+    migrated.updated_at.toISOString()===new Date(legacyToday.updated_at).toISOString(),
+    '012 keeps the existing sync clock, history, revision and timestamp');
+  await rejects(()=>merge('today_items',{...legacyToday,sync_version:20}),'1.12 Today writes are rejected');
+  await rejects(()=>merge('todo_tasks',{...legacySource,sync_version:20}),'1.12 To-Do writes are rejected');
+  check((await merge('categories',category)).id===category.id,'Unrelated sync still uses the existing merge');
+
+  async function merge13(table,row) {
+    return (await db.query('select public.trackstudy_merge_v13($1,$2::jsonb) result',[table,JSON.stringify(row)])).rows[0].result;
+  }
+  const fields = {lineage:null,decision:null,manual:true,carry_enabled:true,legacy_completed_at:null,field_versions:{}};
+  for (const reverse of [false,true]) {
+    const root = await merge13('today_items',{...today,...fields,id:randomUUID(),todo_task_id:null,text:'Standalone'});
+    const carry = await merge13('today_items',{
+      ...root,id:randomUUID(),lineage:root.id,plan_date:'2026-12-11',
+      manual:false,start_minute:null,end_minute:null,
+    });
+    const completed = {
+      ...carry,manual:true,decision:[10,'win','2026-12-11','2026-12-11T09:00:00Z',true],
+      sync_version:10,sync_writer:'win',
+    };
+    const edited = {
+      ...carry,manual:true,start_minute:610,end_minute:660,position:9,colour:'red',text:'Renamed',
+      field_versions:{interval:[11,'phone'],position:[11,'phone'],colour:[11,'phone'],text:[11,'phone']},
+      sync_version:11,sync_writer:'phone',
+    };
+    const updates = reverse ? [edited,completed] : [completed,edited];
+    await merge13('today_items',updates[0]);
+    const merged = await merge13('today_items',updates[1]);
+    check(merged.decision[4]===true && merged.position===9 &&
+      merged.start_minute===610 && merged.colour==='red' && merged.text==='Renamed',
+      'Independent completion, position, interval, colour and text survive either upload order');
+    const repeated = await merge13('today_items',updates[0]);
+    check(repeated.revision===merged.revision && repeated.id===carry.id,'A stale retry leaves the reconciled revision unchanged');
+    check((await merge13('today_items',{...carry,sync_version:2,manual:false})).manual,
+      'Automatic generation cannot replace a manual edit');
+    const reopened = await merge13('today_items',{
+      ...merged,decision:[12,'phone','2026-12-11','2026-12-11T10:00:00Z',false],
+      sync_version:12,sync_writer:'phone',
+    });
+    check(reopened.decision[4]===false && reopened.start_minute===610,'Causal reopening preserves independent interval');
+    await asUser(b);
+    await rejects(()=>merge13('today_items',{...carry,id:randomUUID()}),'Cannot link a carried occurrence to another owner');
+    await asUser(a);
+  }
+
+  const baseTodo = {...legacySource,today_decisions:{},sync_version:20,sync_writer:'win'};
+  await merge13('todo_tasks',baseTodo);
+  const aDecision = [21,'win','2026-12-12','2026-12-12T10:00:00Z',true];
+  const bDecision = [22,'phone','2026-12-12','2026-12-12T12:00:00Z',false];
+  await merge13('todo_tasks',{...baseTodo,today_decisions:{'2026-12-10':aDecision},sync_version:21});
+  const joinedTodo = await merge13('todo_tasks',{
+    ...baseTodo,today_decisions:{'2026-12-12':bDecision},sync_version:22,sync_writer:'phone',
+  });
+  check(joinedTodo.completed_at===null && Object.keys(joinedTodo.today_decisions).length===2,
+    'To-Do log combines dated decisions and a later explicit reopening controls the source');
+  await rejects(()=>merge13('todo_tasks',{...baseTodo, today_decisions:{'2026-02-31':aDecision}}),
+    'Invalid dates are rejected by the new RPC');
+
+  const active = await merge13('today_items',{
+    ...today,...fields,id:randomUUID(),plan_date:'2026-12-13',todo_task_id:legacySource.id,
+    sync_version:30,sync_writer:'planner',field_versions:{membership:[30,'planner']},
+  });
+  const removed = await merge13('today_items',{
+    ...active,removed_at:'2026-12-13T10:00:00Z',sync_version:31,sync_writer:'remover',
+    field_versions:{...active.field_versions,membership:[31,'remover']},
+  });
+  const stale = {
+    ...active, start_minute:610,end_minute:660,colour:'red',sync_version:40,sync_writer:'editor',
+    field_versions:{...active.field_versions,interval:[40,'editor'],colour:[40,'editor']},
+  };
+  check((await merge13('today_items',stale)).removed_at!==null,
+    'Removing a membership wins over an unseen interval edit');
+  const readded = await merge13('today_items',{
+    ...removed,removed_at:null,start_minute:null,end_minute:null,colour:'black',
+    sync_version:35,sync_writer:'planner',field_versions:{
+      membership:[35,'planner',removed.sync_history],interval:[35,'planner'],colour:[35,'planner'],
+    },
+  });
+  check(readded.removed_at===null && readded.start_minute===null && readded.colour==='black',
+    'A re-add that saw removal resets the interval even after a higher stale edit');
+  check((await merge13('today_items',stale)).revision===readded.revision,
+    'A delayed stale edit cannot return after re-add');
+
   console.log(`PASS: all migrations executed; ${checks} PostgreSQL merge, idempotency, ownership, RLS, tombstone and conflict checks passed.`);
 } finally { await db.close(); }

@@ -45,6 +45,12 @@ abstract interface class StudyRepository {
   String? completeTodoTask(String id);
   void restoreTodoTask(String id, {String? undoCompletion});
   List<TodayTask> todayTasks(String date);
+  String? reconcileToday({String after = ''});
+  void reorderTodayTasks(
+    String date,
+    List<String> ids, {
+    required List<String> expectedOrder,
+  });
   int addTodayFromTodo(String date, Iterable<String> ids);
   String addTodayTask(String date, String text);
   void saveTodayTime(
@@ -55,7 +61,12 @@ abstract interface class StudyRepository {
     ScheduleColour colour, {
     String? text,
   });
-  void setTodayCompleted(String id, String date, bool completed);
+  String? setTodayCompleted(
+    String id,
+    String date,
+    bool completed, {
+    String? undoTodoCompletion,
+  });
   void removeTodayTask(String id, String date);
   String preference(String key, String fallback);
   void setPreference(String key, String value);

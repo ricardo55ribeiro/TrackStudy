@@ -5,7 +5,13 @@ class SyncEngine {
   final SyncStore store;
   final SyncGateway gateway;
   final Future<void> Function() backup;
-  SyncEngine(this.store, this.gateway, {required this.backup});
+  final Future<void> Function(void Function())? reconcileToday;
+  SyncEngine(
+    this.store,
+    this.gateway, {
+    required this.backup,
+    this.reconcileToday,
+  });
 
   Future<void> synchronize(
     String account,
@@ -37,6 +43,7 @@ class SyncEngine {
       markInitialSync: true,
       fullPull: true,
     );
+    await reconcileToday?.call(guard);
     for (final table in syncTables) {
       // Read children after parents so reconciled goal IDs reach every upload.
       for (final row in store.pendingRows(table)) {

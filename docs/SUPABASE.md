@@ -17,12 +17,22 @@ On a new project, run these migrations in order through Supabase's SQL Editor:
 9. [009_monthly_event_colours.sql](../supabase/migrations/009_monthly_event_colours.sql)
 10. [010_yellow_planning_colour.sql](../supabase/migrations/010_yellow_planning_colour.sql)
 11. [011_today.sql](../supabase/migrations/011_today.sql)
+12. [012_today_carryover.sql](../supabase/migrations/012_today_carryover.sql)
 
 For an existing project, apply only missing migrations. Do not rerun applied migrations or remove existing tables. Versions 1.7.0 through 1.8.1 require all nine for synchronization. Installing first is safe for local use, but synchronization waits until the schema is available.
 
-For Today, apply [011_today.sql](../supabase/migrations/011_today.sql) once after 010. Then update the Windows and Android apps and select **Settings > Sync > Sync now** on both. Updated apps can create and edit plans offline before migration 011. Sync checks for the Today table and its fields before applying a pull or uploading changes. A missing migration leaves local data pending. Older apps can still edit, complete or delete original To-Do tasks. They cannot display or edit Today plans.
+Migration 011 introduced Today after migration 010. Clients through 1.12 need migration 011. Use the 1.13 sequence below for new completion history and carryover.
 
-The cloud keeps one linked membership per account, plan date and source task. Two offline devices can assign provisional UUIDs to the same membership. The server keeps the first UUID it receives and both devices converge on that UUID using the existing causal merge. Removal wins over concurrent edits. A device that has received the removal can explicitly add the linked task again. Deleted originals remain tombstoned and their dated links stay unavailable.
+### Upgrade to 1.13
+
+1. Pause synchronization on your 1.12 installations. Exit the Windows tray process and stop the Android app and its hourly sync. Keep a database or JSON backup from each device with pending changes and a backup of the Supabase database.
+2. In your project's SQL Editor, check that 011 is already applied and run the complete [012_today_carryover.sql](../supabase/migrations/012_today_carryover.sql) once. A successful transaction adds `trackstudy_merge_v13(text,jsonb)` and preserves the existing Today and To-Do records. You can check the RPC with `select to_regprocedure('public.trackstudy_merge_v13(text,jsonb)');`.
+3. Replace the Windows portable application folder in place with the verified 1.13 bundle. Keep the 1.12 folder and pre-upgrade database snapshot. Install the signed 1.13 APK over the existing Android app to retain its data. Open each updated app once to upgrade local SQLite to schema 13.
+4. On 1.13, choose **Settings > Sync > Sync now** on each device. Resume Android hourly sync after both devices have updated. Migration 012 rejects Today and To-Do writes from the 1.12 RPC. A 1.13 client checks the new columns before it applies cloud data or uploads changes.
+
+Linked occurrences share the original To-Do UUID. Standalone occurrences share the UUID of their first date. New occurrences derive their IDs from that logical UUID and the destination date. The merge retains existing canonical linked IDs and uses independent versions for order, time, colour, text and explicit completion. A removal wins over stale edits. A linked task can be added again after a device receives the removal.
+
+A completion records the plan date and the local date and UTC time of the edit. If another device generated a carryover after an earlier completion, an untouched automatic occurrence is suppressed. A retrospective completion made on or after the carried date keeps the existing occurrence visible and completes it. Explicitly planned or edited occurrences remain visible and keep their schedule. Different local dates on devices can change when a carryover becomes visible. Use correctly configured local dates and time zones for consistent rollover timing.
 
 Apply migration 010 and update both apps before syncing Yellow schedule blocks or academic events.
 

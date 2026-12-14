@@ -20,7 +20,7 @@ const thursday = '2026-12-10', friday = '2026-12-11';
 LocalStudyRepository memory({DateTime Function()? clock}) {
   final repository = LocalStudyRepository(
     StudyDatabase(sqlite3.openInMemory()),
-    clock: clock,
+    clock: clock ?? () => DateTime(2026, 12, 10, 9),
   );
   addTearDown(repository.close);
   return repository;
@@ -59,7 +59,7 @@ void main() {
       tasks = repo.todayTasks(thursday);
       expect(tasks.map((task) => task.completed), [true, false, true, false]);
       expect(tasks[2].title, 'Renamed');
-      expect(repo.todayTasks(friday).single.completed, isTrue);
+      expect(repo.todayTasks(friday).single.completed, isFalse);
       repo.restoreTodoTask(linked);
       repo.setTodayCompleted(standalone, thursday, false);
       expect(
@@ -181,7 +181,7 @@ void main() {
       repo.db.execute('DROP TABLE today_items; PRAGMA user_version=11');
       repo.close();
       repo = LocalStudyRepository(StudyDatabase(sqlite3.open(path)));
-      expect(repo.db.select('PRAGMA user_version').single.values.single, 12);
+      expect(repo.db.select('PRAGMA user_version').single.values.single, 13);
       expect(SyncStore(repo.database).pendingRows('todo_tasks').single, before);
       expect(repo.todayTasks(thursday), isEmpty);
       repo.addTodayFromTodo(thursday, [source]);
@@ -202,7 +202,7 @@ void main() {
       final repo = memory(clock: () => now);
       final c = StudyController(repo, clock: () => now, watchClock: false);
       addTearDown(c.dispose);
-      repo.addTodayTask(c.todayDate, 'Wednesday only');
+      repo.addTodayTask(c.todayDate, 'Wednesday plan');
       var changes = 0;
       c.addListener(() => changes++);
       c.checkClock();
@@ -210,7 +210,7 @@ void main() {
       now = DateTime(2026, 12, 31);
       c.checkClock();
       expect(changes, 1);
-      expect(repo.todayTasks(c.todayDate), isEmpty);
+      expect(repo.todayTasks(c.todayDate).single.title, 'Wednesday plan');
       expect(() => c.requireCurrentDate('2026-12-30'), throwsFormatException);
       now = DateTime(2027, 1, 1);
       c.didChangeAppLifecycleState(AppLifecycleState.resumed);
@@ -219,7 +219,7 @@ void main() {
       now = DateTime(2027, 1, 4);
       c.checkClock();
       expect(c.current.key, '2027-01-04');
-      expect(repo.todayTasks('2026-12-30').single.title, 'Wednesday only');
+      expect(repo.todayTasks('2026-12-30').single.title, 'Wednesday plan');
       final sunday = DateTime(2026, 3, 29, 23, 59);
       expect(
         LocalDate.key(scheduleDate(Week.containing(sunday), DateTime.sunday)),
@@ -295,7 +295,7 @@ void main() {
       b.addTodayFromTodo(thursday, [source]);
       final aId = a.todayTasks(thursday).single.item.id;
       final bId = b.todayTasks(thursday).single.item.id;
-      expect(aId, isNot(bId));
+      expect(aId, bId);
       final standalone = b.addTodayTask(thursday, 'Read');
       b.setTodayCompleted(standalone, thursday, true);
       cloud.missingToday = true;

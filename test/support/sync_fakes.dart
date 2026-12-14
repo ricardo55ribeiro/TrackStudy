@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:trackstudy/sync/auth_service.dart';
 import 'package:trackstudy/sync/sync_gateway.dart';
 import 'package:trackstudy/sync/sync_history.dart';
+import 'package:trackstudy/sync/today_sync.dart';
 
 const account = '11111111-1111-4111-8111-111111111111';
 const primaryAccount = account;
@@ -100,26 +101,28 @@ class FakeCloud implements SyncGateway {
         incoming['is_baseline'] != existing['is_baseline']) {
       winner = incoming['is_baseline'] == false;
     }
-    if (existing != null && table == 'today_items') {
-      winner = todayRemovalWinner(incoming, existing, ih, eh) ?? winner;
-    }
     if (existing != null &&
         !incomingCovers &&
         !existingCovers &&
         !sameSyncContent(incoming, existing)) {
       conflicts.add(clone(winner ? existing : incoming));
     }
-    incoming['sync_history'] = mergeHistory(ih, eh);
-    if (winner) {
+    if (existing != null && table == 'today_items') {
+      tables[table]![id] = mergeTodayFields(incoming, existing, winner)
+        ..['sync_history'] = mergeHistory(ih, eh);
+    } else if (existing != null && table == 'todo_tasks') {
+      tables[table]![id] = mergeTodoDecisions(incoming, existing, winner)
+        ..['sync_history'] = mergeHistory(ih, eh);
+    } else if (winner) {
       if (table == 'entries') {
         expectSync(
           tables['weekly_goals']!.containsKey(incoming['goal_id']),
           isTrue,
         );
       }
-      tables[table]![id] = incoming;
+      tables[table]![id] = incoming..['sync_history'] = mergeHistory(ih, eh);
     } else {
-      existing!['sync_history'] = incoming['sync_history'];
+      existing!['sync_history'] = mergeHistory(ih, eh);
     }
     duringUpload?.call(table, row);
     if (loseResponseFor == table) {

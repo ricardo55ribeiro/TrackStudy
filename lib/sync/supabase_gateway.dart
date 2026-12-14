@@ -37,8 +37,9 @@ class SupabaseSyncGateway implements SyncGateway, ConflictArchiveGateway {
               'academic_events' => '*,sync_history,colour',
               'category_states' =>
                 '*,sync_history,included,is_baseline,changed_at',
+              'todo_tasks' => '*,sync_history,today_decisions',
               'today_items' =>
-                '*,sync_history,plan_date,todo_task_id,text,position,start_minute,end_minute,colour,completed_at,removed_at',
+                '*,sync_history,plan_date,todo_task_id,text,position,start_minute,end_minute,colour,completed_at,removed_at,lineage,carry_enabled,manual,legacy_completed_at,decision,field_versions',
               _ => '*,sync_history',
             })
             .eq('user_id', accountId)
@@ -58,7 +59,9 @@ class SupabaseSyncGateway implements SyncGateway, ConflictArchiveGateway {
       Map<String, dynamic>.from(
         await client
                 .rpc(
-                  'trackstudy_merge',
+                  table == 'today_items' || table == 'todo_tasks'
+                      ? 'trackstudy_merge_v13'
+                      : 'trackstudy_merge',
                   params: {'p_table': table, 'p_row': row},
                 )
                 .timeout(const Duration(seconds: 25))

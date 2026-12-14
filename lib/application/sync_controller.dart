@@ -19,6 +19,7 @@ class SyncController extends ChangeNotifier with WidgetsBindingObserver {
   final String project;
   final bool configured;
   final Future<void> Function()? backup;
+  final Future<void> Function(void Function())? reconcileToday;
   final AndroidBackgroundSync? backgroundSync;
   SyncAuth? _auth;
   SyncEngine? _engine;
@@ -58,6 +59,7 @@ class SyncController extends ChangeNotifier with WidgetsBindingObserver {
     this.project = '',
     this.configured = false,
     this.backup,
+    this.reconcileToday,
     this.backgroundSync,
     this.watchLifecycle = false,
     this.debounceDelay = const Duration(seconds: 2),
@@ -133,7 +135,12 @@ class SyncController extends ChangeNotifier with WidgetsBindingObserver {
   void connect(SyncAuth auth, SyncGateway gateway) {
     if (_disposed) return;
     _auth = auth;
-    _engine = SyncEngine(store!, gateway, backup: backup!);
+    _engine = SyncEngine(
+      store!,
+      gateway,
+      backup: backup!,
+      reconcileToday: reconcileToday,
+    );
     _archive = gateway is ConflictArchiveGateway
         ? gateway as ConflictArchiveGateway
         : null;

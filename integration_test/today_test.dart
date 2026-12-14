@@ -85,4 +85,39 @@ void main() {
       directory.deleteSync(recursive: true);
     }
   });
+
+  testWidgets('native Today drag and injected midnight', (tester) async {
+    final temporary = Platform.isAndroid
+        ? await getTemporaryDirectory()
+        : Directory.systemTemp;
+    final directory = temporary.createTempSync('trackstudy-rollover-');
+    final path = '${directory.path}/study.sqlite';
+    var now = DateTime(2028, 2, 28, 23, 59);
+    final repo = LocalStudyRepository(
+      StudyDatabase(sqlite3.open(path)),
+      clock: () => now,
+    );
+    final study = StudyController(repo, clock: () => now, watchClock: false);
+    try {
+      await workflow.launch(tester, study);
+      await workflow.exerciseTodayReorder(
+        tester,
+        study,
+        android: Platform.isAndroid,
+      );
+      now = DateTime(2028, 2, 29);
+      study.checkClock();
+      await tester.pumpAndSettle();
+      final items = repo.todayTasks(study.todayDate);
+      expect(items.map((item) => item.title), [
+        'First reorder task',
+        'Third reorder task',
+      ]);
+      expect(items.every((item) => item.item.startMinute == null), isTrue);
+    } finally {
+      await tester.pumpWidget(const SizedBox());
+      repo.close();
+      directory.deleteSync(recursive: true);
+    }
+  });
 }
