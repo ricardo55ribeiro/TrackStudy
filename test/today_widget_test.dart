@@ -160,7 +160,7 @@ Future<void> exerciseToday(
     greaterThan(tester.getBottomLeft(find.text('Read research paper')).dy),
   );
   await tap(tester, find.byTooltip('Add to Today'));
-  await tap(tester, find.text('New standalone task'));
+  await tap(tester, find.text('New daily task'));
   const solo =
       'Buy groceries after picking up the reading list from the library';
   await enter(tester, 'Task name', solo);
@@ -367,7 +367,7 @@ void main() {
     await launch(tester, study);
     await selectTab(tester, StudyTab.today);
     await tap(tester, addToToday);
-    await tap(tester, find.text('New standalone task'));
+    await tap(tester, find.text('New daily task'));
     await tester.enterText(field('Task name'), 'Stale draft');
     now = DateTime(2026, 12, 11);
     await tap(tester, find.widgetWithText(FilledButton, 'Add'));
@@ -492,7 +492,7 @@ void main() {
         await tap(tester, addSelection);
         await tap(tester, addToToday);
         expect(key('today-select-$source'), findsNothing);
-        await tap(tester, find.text('New standalone task'));
+        await tap(tester, find.text('New daily task'));
         await enter(tester, 'Task name', title);
         await tap(tester, addSelection);
 
@@ -744,7 +744,131 @@ void main() {
       greaterThan(tester.getBottomLeft(find.text('Planned task 60')).dy),
     );
     await tap(tester, addToToday);
-    expect(find.text('New standalone task'), findsOneWidget);
+    expect(find.text('New daily task'), findsOneWidget);
+  });
+
+  testWidgets('Today selection aligns its title, date, action and topics', (
+    tester,
+  ) async {
+    final now = DateTime(2026, 12, 12);
+    final repo = LocalStudyRepository(
+      StudyDatabase(sqlite3.openInMemory()),
+      clock: () => now,
+    );
+    addTearDown(repo.close);
+    final study = StudyController(repo, clock: () => now, watchClock: false);
+    const topics = ['Research', 'Statistics'];
+    for (final topic in topics) {
+      repo.addTodoTask(repo.addTodoTopic(topic), 'Read for $topic');
+    }
+
+    await launch(tester, study);
+    await selectTab(tester, StudyTab.today);
+    await tap(tester, find.byTooltip('Previous day'));
+    await tap(tester, addToToday);
+
+    final dialog = find.byType(AlertDialog);
+    final title = find.text('Add to Today');
+    final date = find.descendant(
+      of: dialog,
+      matching: find.text('Friday, 11 December'),
+    );
+    final action = find.text('New daily task');
+    final button = find.widgetWithText(TextButton, 'New daily task');
+    final left = tester.getTopLeft(title).dx;
+    for (final label in [date, action, ...topics.map(find.text)]) {
+      expect(tester.getTopLeft(label).dx, closeTo(left, 0.01));
+    }
+    final firstTopic = find.text(topics.first);
+    expect(
+      tester.getTopLeft(button).dy,
+      greaterThan(tester.getRect(date).bottom),
+    );
+    expect(
+      tester.getTopLeft(firstTopic).dy,
+      greaterThan(tester.getRect(button).bottom),
+    );
+    expect(tester.getSize(button).height, greaterThanOrEqualTo(48));
+    expect(tester.widget<Text>(action).style!.fontWeight, FontWeight.bold);
+    expect(find.text('New standalone task'), findsNothing);
+    expect(find.widgetWithText(TextButton, 'Cancel'), findsOneWidget);
+    expect(tester.widget<FilledButton>(addSelection).onPressed, isNull);
+  });
+
+  testWidgets('daily task input keeps its date gap in all focus states', (
+    tester,
+  ) async {
+    final now = DateTime(2026, 12, 12);
+    final repo = LocalStudyRepository(
+      StudyDatabase(sqlite3.openInMemory()),
+      clock: () => now,
+    );
+    addTearDown(repo.close);
+    final study = StudyController(repo, clock: () => now, watchClock: false);
+    await launch(tester, study);
+    await selectTab(tester, StudyTab.today);
+    await tap(tester, find.byTooltip('Previous day'));
+    await tap(tester, addToToday);
+    await tap(tester, find.widgetWithText(TextButton, 'New daily task'));
+
+    final dialog = find.byType(AlertDialog);
+    final date = find.descendant(
+      of: dialog,
+      matching: find.text('Friday, 11 December'),
+    );
+    final input = field('Task name');
+    final editor = find.byType(EditableText);
+    FocusNode focus() => tester.widget<EditableText>(editor).focusNode;
+    void expectDateGap() {
+      final dateBottom = tester.getRect(date).bottom;
+      expect(tester.getTopLeft(input).dy - dateBottom, closeTo(16, 0.01));
+      expect(
+        tester.getTopLeft(find.text('Task name')).dy,
+        greaterThan(dateBottom),
+      );
+    }
+
+    expect(find.text('New daily task'), findsOneWidget);
+    expect(
+      (tester.widget<AlertDialog>(dialog).title as Text).data,
+      'New daily task',
+    );
+    expect(find.widgetWithText(TextButton, 'New daily task'), findsNothing);
+    expect(find.text('New standalone task'), findsNothing);
+    expect(focus().hasFocus, isTrue);
+    expect(tester.widget<EditableText>(editor).controller.text, isEmpty);
+    expectDateGap();
+
+    focus().unfocus();
+    await tester.pumpAndSettle();
+    expect(focus().hasFocus, isFalse);
+    expectDateGap();
+
+    await enter(tester, 'Task name', 'Past draft');
+    expect(focus().hasFocus, isTrue);
+    expectDateGap();
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(repo.todayTasks('2026-12-11').single.title, 'Past draft');
+
+    await tap(tester, find.text('Past draft'));
+    expectDateGap();
+    await tap(tester, input);
+    expectDateGap();
+    await tap(tester, find.text('Cancel'));
+
+    await tap(tester, key('today-reset'));
+    await tap(tester, addToToday);
+    await tap(tester, find.widgetWithText(TextButton, 'New daily task'));
+    final content = find.descendant(
+      of: dialog,
+      matching: find.byType(ListView),
+    );
+    expect(date, findsNothing);
+    expect(tester.getTopLeft(input).dy, tester.getTopLeft(content).dy);
+    await enter(tester, 'Task name', 'Current draft');
+    await tap(tester, addSelection);
+    expect(repo.todayTasks(study.todayDate).single.title, 'Current draft');
   });
 
   testWidgets('a changed remote completion invalidates presentation grace', (

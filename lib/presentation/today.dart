@@ -10,6 +10,8 @@ import 'common.dart';
 import 'planning_colours.dart';
 
 const _actionText = TextStyle(fontWeight: FontWeight.bold);
+const _newDailyTaskLabel = 'New daily task';
+const _datedFieldGap = SizedBox(height: 16);
 
 String _dateLabel(DateTime date, String today) => DateFormat(
   date.year == LocalDate.parse(today).year ? 'EEEE, d MMMM' : 'EEEE, d MMMM y',
@@ -354,19 +356,21 @@ class _AddTodayDialogState extends ConsumerState<_AddTodayDialog> {
     }
     final stale = widget.expectedDate != study.todayDate;
     return AlertDialog(
-      title: Text(standalone ? 'New standalone task' : 'Add to Today'),
+      title: Text(standalone ? _newDailyTaskLabel : 'Add to Today'),
       content: SizedBox(
         width: 420,
         child: ListView(
           shrinkWrap: true,
           children: [
-            if (widget.planDate != widget.expectedDate)
+            if (widget.planDate != widget.expectedDate) ...[
               Text(
                 _dateLabel(
                   LocalDate.parse(widget.planDate),
                   widget.expectedDate,
                 ),
               ),
+              if (standalone) _datedFieldGap else const SizedBox(height: 4),
+            ],
             if (standalone)
               TextField(
                 controller: title,
@@ -381,13 +385,18 @@ class _AddTodayDialogState extends ConsumerState<_AddTodayDialog> {
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton(
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size.square(48),
+                    alignment: Alignment.centerLeft,
+                  ),
                   onPressed: stale
                       ? null
                       : () => setState(() {
                           standalone = true;
                           error = null;
                         }),
-                  child: const Text('New standalone task', style: _actionText),
+                  child: const Text(_newDailyTaskLabel, style: _actionText),
                 ),
               ),
               if (groups.isEmpty)
@@ -398,7 +407,7 @@ class _AddTodayDialogState extends ConsumerState<_AddTodayDialog> {
               for (final (index, group) in groups.indexed) ...[
                 if (index > 0) const Divider(height: 1),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 10, 8, 2),
+                  padding: const EdgeInsets.only(top: 10, bottom: 2),
                   child: Semantics(
                     header: true,
                     child: Text(
@@ -552,10 +561,12 @@ class _TodayEditorState extends ConsumerState<_TodayEditor> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (item.planDate != widget.expectedDate)
+            if (item.planDate != widget.expectedDate) ...[
               Text(
                 _dateLabel(LocalDate.parse(item.planDate), widget.expectedDate),
               ),
+              _datedFieldGap,
+            ],
             if (standalone)
               TextField(
                 controller: title,
